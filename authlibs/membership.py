@@ -219,6 +219,10 @@ def matchMissingMembers(missing):
                     logger.info("Invalidated prior sub match to - %s %s %s FOR %s" % (ss.name,ss.email,ss.subid,mm.member))
                     ss.member_id=None
                 s.member_id=mm.id
+                logger.info("Matched subscription %s (%s) to %s via membership key" % (s.subid, s.email, mm.member))
+                if mm.alt_email and s.email and mm.alt_email.strip().lower() != s.email.strip().lower():
+                  logger.warning("Email mismatch on membership-key match for %s (id=%s): member alt_email='%s' vs subscription email='%s' (%s)" %
+                                 (mm.member, mm.id, mm.alt_email, s.email, s.subid))
         else:
                 q = Member.query
                 q = q.filter(Member.alt_email.ilike(s.email))
@@ -253,7 +257,9 @@ def matchMissingMembers(missing):
                         active_existing = [es for es in existing_subs if str(es.active).strip().lower() in ('true', '1')]
                         other_owner = Member.query.filter(Member.membership == s.membership, Member.id != mm.id).one_or_none() if s.membership else None
                         if active_existing:
-                          pass
+                          if str(s.active).strip().lower() in ('true', '1'):
+                            logger.warning("Member %s (id=%s) already linked to active subscription %s (%s); skipping active subscription %s (%s)" %
+                                           (mm.member, mm.id, active_existing[0].subid, active_existing[0].email, s.subid, s.email))
                         elif existing_subs:
                           ss = existing_subs[0]
                           s_active = str(s.active).strip().lower() in ('true', '1')
@@ -275,7 +281,18 @@ def matchMissingMembers(missing):
                     else:
                         # No match - create new one (only log if active)
                         if s.active and s.active.lower() == "true":
-                            logger.info("Unmatched active subscription - %s %s %s" % (s.name,s.email,s.subid))
+                            same_name_members = Member.query.filter(
+                                or_(
+                                    Member.stripe_name.ilike(s.name),
+                                    Member.member.ilike(utilities.sanitize_userid(s.name))
+                                )
+                            ).all()
+                            if same_name_members:
+                                existing_desc = ", ".join("%s (%s)" % (m.member, m.alt_email) for m in same_name_members)
+                                logger.info("Unmatched active subscription - %s %s %s (existing member(s) with same name have different email: %s; will create distinct member)" %
+                                            (s.name, s.email, s.subid, existing_desc))
+                            else:
+                                logger.info("Unmatched active subscription - %s %s %s" % (s.name,s.email,s.subid))
                         newMembers.append(s)
                 except:
                     mm=None
@@ -309,8 +326,10 @@ def getMissingMembers():
     missing = missing.filter(Subscription.plan != 'trial')
     missing = missing.all()
 
-    #for s in missing:
-    #        logger.debug("Missing Subscription: %s %s id %s" % (s.subid,s.name,s.email))
+    active_missing = [s for s in missing if s.active and s.active.lower() == 'true']
+    logger.info("getMissingMembers: %d unlinked subscription(s) (%d active)" % (len(missing), len(active_missing)))
+    for s in active_missing:
+        logger.info("Active unlinked subscription: %s | %s | %s | expires=%s" % (s.subid, s.name, s.email, s.expires_date))
 
     return missing
 
@@ -325,15 +344,23 @@ def addMissingMembers(missing):
     for b in bl_entries:
         ignorelist.append(b.entry)
     for p in missing:
+        is_active = bool(p.active and p.active.lower() == "true")
         if p.subid in ignorelist:
+            if is_active:
+                logger.warning("Skipping blacklisted subid %s for active subscription %s (%s)" % (p.subid, p.name, p.email))
             continue
         elif p.email in ignorelist:
+            if is_active:
+                logger.warning("Skipping blacklisted email %s for active subscription %s (%s)" % (p.email, p.name, p.subid))
             continue
         elif p.customerid in ignorelist:
+            if is_active:
+                logger.warning("Skipping blacklisted customerid %s for active subscription %s (%s)" % (p.customerid, p.name, p.email))
             continue
-        elif p.active.lower() != "true":
+        elif not is_active:
             continue
         elif p.expires_date < datetime.now():
+            logger.warning("Skipping active subscription %s for %s (%s) because expires_date %s is in the past" % (p.subid, p.name, p.email, p.expires_date))
             continue
         else:
             logger.info("New missing member to create: %s (%s) (%s)" % (p.name,p.email,p.created_date))
@@ -354,6 +381,8 @@ def addMissingMembers(missing):
                     mname = rootname+str(i)
                 if (Member.query.filter(Member.member==mname).count() == 1): mname=None
                 i+=1
+            if mname != rootname:
+                logger.info("Member ID %s already exists; assigning %s for %s (%s)" % (rootname, mname, p.name, p.email))
             mm = Member()
             mm.member = mname
             nameparts = utilities.nameToFirstLast(rootname)
@@ -363,6 +392,8 @@ def addMissingMembers(missing):
             mm.active = p.active
             mm.plan = p.plan
             mm.stripe_name = p.name # TODO BKG FIX - Depricate - use first and last names only
+            if p.membership and not Member.query.filter(Member.membership == p.membership).one_or_none():
+                mm.membership = p.membership
             mm.time_created = p.created_date
             mm.time_updated = p.created_date
             mm.email_confirmed_at = datetime.now()
@@ -370,9 +401,8 @@ def addMissingMembers(missing):
                 mm.group = p.group.strip()
             db.session.add(mm)
             db.session.flush()
-            s = Subscription.query.filter(Subscription.email==p.email).filter(Subscription.name==p.name).one()
-            logger.debug("Adding new member %s for subscription %s MemberID %s" % (mname, p.subid,mm.id))
-            s.member_id=mm.id
+            logger.info("Adding new member %s (id=%s) for subscription %s (%s)" % (mname, mm.id, p.subid, p.email))
+            p.member_id=mm.id
             db.session.add(Logs(member_id=mm.id,event_type=eventtypes.RATTBE_LOGEVENT_CONFIG_NEW_MEMBER_PAYSYS.id))
             newMembers.append(mm)
     # NOTE we are not committing until all slack and google accounts have been created!!
@@ -438,9 +468,10 @@ def createMissingMemberAccounts(members,isTest=True,searchGoogle=False):
         else:
             userid = utilities.sanitize_userid(m.member)
             nameparts = utilities.nameToFirstLast(userid)
-            # - Use first portion of name as Firstname, all remaining as Familyname
-            first = nameparts['first'] or "Member"
-            last = nameparts['last'] or first
+            # - Prefer explicit firstname/lastname on Member record so numeric suffixes
+            #   (e.g. Tom.Williams1) don't become part of the Google Workspace familyName
+            first = (m.firstname or "").strip() or nameparts['first'] or "Member"
+            last = (m.lastname or "").strip() or nameparts['last'] or first
             alt_email = m.alt_email.strip() if m.alt_email else ""
             password = "%s%d%d" % (last,random.randint(100000,999999),len(last))
             try:
