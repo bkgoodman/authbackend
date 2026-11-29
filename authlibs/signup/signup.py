@@ -31,11 +31,46 @@ def addMember(sub,plantype,firstname,lastname,email,plates=None):
     email = email.strip() if email else ""
     plates = authutil.sanitize_plates(plates)
     name = (firstname+" "+lastname).strip()
-    member_id = authutil.make_member_id(firstname, lastname)
-    membership = "stripe:"+member_id+":"+email
+    root_member_id = authutil.make_member_id(firstname, lastname)
+    if not root_member_id:
+        root_member_id = "Member"
+    membership = "stripe:"+root_member_id+":"+email
     expires = datetime.utcfromtimestamp(sub['current_period_end'])
     created = datetime.utcfromtimestamp(sub['created'])
     updated = datetime.utcnow()
+
+    # Check if an existing member with this name already exists.
+    # If the existing member has the SAME email (or membership string), trigger
+    # IntegrityError so the caller reactivates via linkExistingMember().
+    # If the existing member has a DIFFERENT email, this is a different person
+    # who shares the same name — assign a numeric suffix (e.g. Tom.Williams1).
+    same_person = Member.query.filter(
+        or_(
+            Member.membership == membership,
+            and_(
+                or_(
+                    func.lower(Member.member) == root_member_id.lower(),
+                    func.lower(Member.stripe_name) == name.lower()
+                ),
+                or_(
+                    func.lower(Member.alt_email) == email.lower(),
+                    func.lower(Member.email) == email.lower()
+                )
+            )
+        )
+    ).first()
+    if same_person is not None:
+        raise sqlalchemy.exc.IntegrityError("Existing member with matching name and email", params=None, orig=None)
+
+    member_id = None
+    i = 0
+    while not member_id:
+        candidate = root_member_id if i == 0 else f"{root_member_id}{i}"
+        if Member.query.filter(func.lower(Member.member) == candidate.lower()).count() == 0:
+            member_id = candidate
+        i += 1
+    if member_id != root_member_id:
+        logger.info(f"Signup: member ID {root_member_id} already belongs to another person; assigning {member_id} for {name} ({email})")
 
     # Add Subscription to Database
     s=Subscription(membership=membership)
@@ -62,6 +97,7 @@ def addMember(sub,plantype,firstname,lastname,email,plates=None):
     mm.active = 'true'
     mm.plan = plantype
     mm.stripe_name = name
+    mm.membership = membership
     mm.time_created = created
     mm.time_updated = updated
     mm.email_confirmed_at = datetime.now()
@@ -92,19 +128,35 @@ def addMember(sub,plantype,firstname,lastname,email,plates=None):
 
 def linkExistingMember(sub, plantype, firstname, lastname, email, plates=None):
     """
-    Called when addMember() fails with a UNIQUE constraint on members.member,
-    meaning this person already has a member record.  Instead of failing, we
-    find that existing Member row and link/update the new Stripe subscription
-    to it, effectively reactivating the membership.
+    Called when addMember() detects that this person already has a member record
+    (matching name and email). Instead of failing, we find that existing Member
+    row and link/update the new Stripe subscription to it, effectively
+    reactivating the membership.
     """
     firstname = authutil.sanitize_name(firstname)
     lastname = authutil.sanitize_name(lastname)
     email = email.strip() if email else ""
     plates = authutil.sanitize_plates(plates)
+    name = (firstname + " " + lastname).strip()
     membername = authutil.make_member_id(firstname, lastname)
-    mm = Member.query.filter(Member.member == membername).first()
+    membership = "stripe:" + membername + ":" + email
+    mm = Member.query.filter(
+        or_(
+            Member.membership == membership,
+            and_(
+                or_(
+                    func.lower(Member.member) == membername.lower(),
+                    func.lower(Member.stripe_name) == name.lower()
+                ),
+                or_(
+                    func.lower(Member.alt_email) == email.lower(),
+                    func.lower(Member.email) == email.lower()
+                )
+            )
+        )
+    ).first()
     if mm is None:
-        raise ValueError(f"Duplicate insert signalled but member not found: {membername}")
+        raise ValueError(f"Duplicate insert signalled but no member with matching name and email found: {membername} ({email})")
 
     expires = datetime.utcfromtimestamp(sub['current_period_end'])
     created = datetime.utcfromtimestamp(sub['created'])

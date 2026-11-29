@@ -308,15 +308,17 @@ def updatePaymentData(modules=None):
             )
             best_sub.member_id = mid
             restored += 1
-            if best_sub.membership:
-                m_rec = Member.query.filter(Member.id == mid).one_or_none()
-                if m_rec and m_rec.membership != best_sub.membership:
-                    other_owner = member_by_membership.get(best_sub.membership)
-                    if other_owner is None or other_owner == mid:
-                        if m_rec.membership in member_by_membership:
-                            del member_by_membership[m_rec.membership]
-                        m_rec.membership = best_sub.membership
-                        member_by_membership[best_sub.membership] = mid
+            m_rec = Member.query.filter(Member.id == mid).one_or_none()
+            if m_rec and m_rec.alt_email and best_sub.email and m_rec.alt_email.strip().lower() != best_sub.email.strip().lower():
+                logger.warning("Restored subscription %s (%s, %s) to member %s (id=%s) whose alt_email is '%s'" %
+                               (best_sub.subid, best_sub.name, best_sub.email, m_rec.member, m_rec.id, m_rec.alt_email))
+            if best_sub.membership and m_rec and m_rec.membership != best_sub.membership:
+                other_owner = member_by_membership.get(best_sub.membership)
+                if other_owner is None or other_owner == mid:
+                    if m_rec.membership in member_by_membership:
+                        del member_by_membership[m_rec.membership]
+                    m_rec.membership = best_sub.membership
+                    member_by_membership[best_sub.membership] = mid
         if restored:
             logger.info("Restored %d existing subscription->member links for %s" % (restored, module))
 
