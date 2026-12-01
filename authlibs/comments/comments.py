@@ -54,9 +54,12 @@ def get_comments(**kvargs):
 
 		 cc = []
 		 for c in comments:
-				done = "#"+str(c.doneby)
-				if int(c.doneby) in memc:
-					done=memc[int(c.doneby)]
+				if c.doneby is None:
+					done = "System"
+				elif int(c.doneby) in memc:
+					done = memc[int(c.doneby)]
+				else:
+					done = "#"+str(c.doneby)
 				cc.append({'when':c.time_reported,'doneby':done,'comment':c.message})
 		 return cc
 

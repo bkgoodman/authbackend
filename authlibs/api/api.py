@@ -1523,12 +1523,14 @@ def api_v1_prostore_auto_process():
         
         # State machine logic
         is_lapsed = sub is not None and sub.expires_date is not None and sub.expires_date < now
-        
+        status_changed = False
+
         if pb.status == ProBin.BINSTATUS_IN_USE and is_lapsed:
             delta = now - sub.expires_date
             if delta.days >= 85:
                 pb.status = ProBin.BINSTATUS_GRACE_PERIOD
                 pb.status_updated_at = now
+                status_changed = True
                 result['actions'].append(f"Bin {pb.id} moved to Grace Period")
                 
         elif pb.status == ProBin.BINSTATUS_GRACE_PERIOD and is_lapsed:
@@ -1537,12 +1539,22 @@ def api_v1_prostore_auto_process():
                 if delta.days >= 85:
                     pb.status = ProBin.BINSTATUS_FORFEITED
                     pb.status_updated_at = now
+                    status_changed = True
                     result['actions'].append(f"Bin {pb.id} moved to Forfeited")
                     
         elif pb.status == ProBin.BINSTATUS_GRACE_PERIOD and not is_lapsed:
             pb.status = ProBin.BINSTATUS_IN_USE
             pb.status_updated_at = now
+            status_changed = True
             result['actions'].append(f"Bin {pb.id} recovered to In-Use")
+
+        if status_changed:
+            bin_status_str = ProBin.BinStatuses[int(pb.status)] if 0 <= int(pb.status) < len(ProBin.BinStatuses) else "Unknown"
+            loc_prefix = f"Loc:{b.location} " if b.location else ""
+            bin_prefix = f"Bin:{pb.name} " if pb.name else ""
+            authutil.log(eventtypes.RATTBE_LOGEVENT_PROSTORE_CHANGED.id, member_id=pb.member_id,
+                         message=f"{loc_prefix}{bin_prefix}{bin_status_str}"[:100], doneby=None, commit=0)
+            db.session.flush()
 
         # Evaluate anomalies for notices exactly like the original GUI
         rcmd = []

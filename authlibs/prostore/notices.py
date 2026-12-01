@@ -19,7 +19,8 @@ def log_bin_event(bin,event,commit=0):
         f.append("Bin:%s" % bin.name)
     f.append("%s" % ProBin.BinStatuses[int(bin.status)])
     message = " ".join(f)
-    authutil.log(eventtypes.RATTBE_LOGEVENT_PROSTORE_NOTICE_SENT.id,member_id=member_id,message=message,doneby=current_user.id,commit=commit)
+    doneby_id = getattr(current_user, 'id', None) if current_user else None
+    authutil.log(event,member_id=bin.member_id,message=message[:100],doneby=doneby_id,commit=commit)
 
 notice_text = {
         "NoWaiver" : """We do not have your \"Pro-Storage Waiver\" on file. (This is different/seperate from standard membership waiver). Please execute this waiver immediately at http://smartwaiver.com/v/prostoragebin  - To avoid further delay, please make sure to enter the following EXACTLY as shown:
@@ -88,7 +89,14 @@ def sendnotices(bin_id,notices,debugOnly=False):
             #genericEmailSender("info@makeitlabs.com",member.email,"Your MakeIt Labs Pro-Storage Bin",text)
             #genericEmailSender("info@makeitlabs.com",member.alt_email,"Your MakeIt Labs Pro-Storage Bin",text)
             genericEmailSender("info@makeitlabs.com",sendTo,"Your MakeIt Labs Pro-Storage Bin",text)
-            authutil.log(eventtypes.RATTBE_LOGEVENT_PROSTORE_NOTICE_SENT.id,member_id=member.id,message=notices,doneby=current_user.id,commit=0)
+            status_idx = int(bin.ProBin.status) if bin.ProBin.status is not None else -1
+            bin_status = ProBin.BinStatuses[status_idx] if 0 <= status_idx < len(ProBin.BinStatuses) else "Unknown"
+            doneby_id = getattr(current_user, 'id', None) if current_user else None
+            notice_msg = (f"{bin_status} ({notices})" if notices else bin_status)[:100]
+            comment_msg = (f"Pro-Storage notice sent [{bin_status}]: {notices}" if notices else f"Pro-Storage notice sent [{bin_status}]")[:100]
+            authutil.log(eventtypes.RATTBE_LOGEVENT_PROSTORE_NOTICE_SENT.id,member_id=member.id,message=notice_msg,doneby=doneby_id,commit=0)
+            authutil.log(eventtypes.RATTBE_LOGEVENT_COMMENT.id,member_id=member.id,message=comment_msg,doneby=doneby_id,commit=0)
+            logger.info("Sent Pro-Storage notice for bin %s (%s) to %s: %s" % (bin_id, member.member, sendTo, notice_msg))
         except BaseException as e:
             err=1
             logger.error("Failed to send Pro-Storage email: "+str(e))
