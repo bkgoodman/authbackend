@@ -51,7 +51,8 @@ if __name__ == '__main__':
         print ("* Sending backups to Amazon")
         for f in extras:
             fn = f.split("/")[-1]
-            if args.verbose: "BACKUP",f,fn
+            fn = f"{today}_{fn}"
+            if args.verbose: print ("BACKUP",f,fn)
             s3.upload_file(f,aws_bucket,fn)
 
         
