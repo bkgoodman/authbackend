@@ -40,12 +40,12 @@
                     {% endif %}
                 </td>
                 <td>
+                    {% if not au.time_acknowledged %}
                     <form method="POST" action="{{ url_for('resources.resource_acknowledgement_detail', resource=resource.name, ack_id=ack.id) }}" class="d-inline">
                         <input type="hidden" name="action" value="resend">
                         <input type="hidden" name="member_id" value="{{ member.id }}">
                         <button type="submit" class="btn btn-sm btn-primary">Resend</button>
                     </form>
-                    {% if not au.time_acknowledged %}
                     <form method="POST" action="{{ url_for('resources.resource_acknowledgement_detail', resource=resource.name, ack_id=ack.id) }}" class="d-inline">
                         <input type="hidden" name="action" value="manual_ack">
                         <input type="hidden" name="member_id" value="{{ member.id }}">

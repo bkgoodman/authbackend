@@ -1551,7 +1551,11 @@ def resource_acknowledgements(resource):
                     authusers = db.session.query(AccessByMember.member_id, Member.email).join(Member, AccessByMember.member_id == Member.id).filter(AccessByMember.resource_id == r.id).all()
                     
                     existing = db.session.query(AcknowledgementUser).filter(AcknowledgementUser.acknowledgement_id == ack_id_val).all()
-                    existing_dict = {e.member_id: e for e in existing}
+                    existing_dict = {}
+                    for e in existing:
+                        prev = existing_dict.get(e.member_id)
+                        if prev is None or (prev.time_acknowledged is None and e.time_acknowledged is not None):
+                            existing_dict[e.member_id] = e
                     
                     send_queue = []
                     for mid, member_email in authusers:
@@ -1631,19 +1635,26 @@ def resource_acknowledgement_detail(resource, ack_id):
     if request.method == 'POST':
         action = request.form.get('action')
         member_id = request.form.get('member_id')
-        au = AcknowledgementUser.query.filter((AcknowledgementUser.acknowledgement_id == ack.id) & (AcknowledgementUser.member_id == member_id)).order_by(AcknowledgementUser.time_acknowledged.desc(), AcknowledgementUser.id.desc()).first()
+        au_rows = AcknowledgementUser.query.filter(
+            (AcknowledgementUser.acknowledgement_id == ack.id) &
+            (AcknowledgementUser.member_id == member_id)
+        ).order_by(AcknowledgementUser.id.desc()).all()
+        au = next((row for row in au_rows if row.time_acknowledged is not None), au_rows[0] if au_rows else None)
         
         if not au:
             flash("User record not found", "warning")
         elif action == 'resend':
-            m = Member.query.filter(Member.id == member_id).one_or_none()
-            if not m or not m.email:
-                flash("Member or email not found", "warning")
+            if au.time_acknowledged is not None:
+                flash("Member has already acknowledged this notice.", "info")
             else:
-                link = url_for('api.api_acknowledge', token=au.token, _external=True)
-                email_body = f"Please acknowledge the following notice for {r.name}: {ack.title}\n\n{ack.message}\n\nClick here to acknowledge: {link}"
-                genericEmailSender("info@makeitlabs.com", m.email, ack.title, email_body)
-                flash("Resent email.", "success")
+                m = Member.query.filter(Member.id == member_id).one_or_none()
+                if not m or not m.email:
+                    flash("Member or email not found", "warning")
+                else:
+                    link = url_for('api.api_acknowledge', token=au.token, _external=True)
+                    email_body = f"Please acknowledge the following notice for {r.name}: {ack.title}\n\n{ack.message}\n\nClick here to acknowledge: {link}"
+                    genericEmailSender("info@makeitlabs.com", m.email, ack.title, email_body)
+                    flash("Resent email.", "success")
         elif action == 'manual_ack':
             now = datetime.datetime.now()
             AcknowledgementUser.query.filter(
