@@ -1549,12 +1549,39 @@ def member_reset_google_password(id):
         return redirect(url_for('members.member_show', id=member.member))
 
     new_password = f"changme{secrets.randbelow(100):02d}"
+    notify_email = None
+    if member.alt_email and member.alt_email.strip() and not member.alt_email.strip().lower().endswith('@makeitlabs.com'):
+        notify_email = member.alt_email.strip()
+    elif member.email and member.email.strip() and not member.email.strip().lower().endswith('@makeitlabs.com'):
+        notify_email = member.email.strip()
+
     try:
         google_admin.resetUserPassword(google_email, new_password, change_at_next_login=True)
         flash(
             f"Reset Google password for {google_email} to: {new_password} (user must change it on next login)",
             "success",
         )
+        if notify_email:
+            try:
+                subject = "Your MakeIt Labs Google Account Password Has Been Reset"
+                body = (
+                    f"Hello {member.firstname or member.member},\n\n"
+                    f"The password for your MakeIt Labs Google account ({google_email}) has been reset.\n\n"
+                    f"Temporary password: {new_password}\n\n"
+                    f"Please log in at https://mail.google.com using {google_email} and this temporary password. "
+                    f"You will be required to choose a new password upon logging in.\n\n"
+                    f"If you did not request this change or have any questions, please contact info@makeitlabs.com.\n"
+                )
+                google_admin.genericEmailSender("info@makeitlabs.com", notify_email, subject, body)
+                flash(f"Notification email sent to {notify_email}.", "info")
+            except BaseException as email_err:
+                flash(
+                    f"Password was reset, but failed to send notification email to {notify_email}: "
+                    f"{google_admin._extract_google_api_error(email_err)}",
+                    "warning",
+                )
+        else:
+            flash("No non-@makeitlabs.com email address on file; no notification email was sent.", "warning")
     except BaseException as e:
         flash(
             f"Error resetting Google password for {google_email}: {google_admin._extract_google_api_error(e)}",
