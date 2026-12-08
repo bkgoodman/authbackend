@@ -1523,5 +1523,46 @@ def member_reactivate_subscription(id):
     return redirect(url_for('members.member_show', id=member.member))
 
 
+@blueprint.route('/<string:id>/google/reset_password', methods=['POST'])
+@login_required
+@roles_required(['Admin', 'Finance', 'Useredit'])
+def member_reset_google_password(id):
+    import secrets
+    from authlibs import google_admin
+
+    mid = safestr(id)
+    member = Member.query.filter(Member.id == mid).one_or_none()
+    if not member:
+        flash("Member not found", "warning")
+        return redirect(url_for('members.members'))
+
+    if member.privs("Admin", "Finance", "Useredit"):
+        flash("Cannot reset Google password for users with Admin, Finance, or Useredit privileges.", "danger")
+        return redirect(url_for('members.member_show', id=member.member))
+
+    if member.email and member.email.strip().lower().endswith('@makeitlabs.com'):
+        google_email = member.email.strip()
+    elif member.member and member.member.strip():
+        google_email = f"{member.member.strip()}@makeitlabs.com"
+    else:
+        flash("Member has no @makeitlabs.com account name", "warning")
+        return redirect(url_for('members.member_show', id=member.member))
+
+    new_password = f"changme{secrets.randbelow(100):02d}"
+    try:
+        google_admin.resetUserPassword(google_email, new_password, change_at_next_login=True)
+        flash(
+            f"Reset Google password for {google_email} to: {new_password} (user must change it on next login)",
+            "success",
+        )
+    except BaseException as e:
+        flash(
+            f"Error resetting Google password for {google_email}: {google_admin._extract_google_api_error(e)}",
+            "danger",
+        )
+
+    return redirect(url_for('members.member_show', id=member.member))
+
+
 def register_pages(app):
   app.register_blueprint(blueprint)

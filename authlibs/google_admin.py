@@ -101,6 +101,27 @@ def createUser(firstname,lastname,userid,alt_email,password,isTest=False):
         service.users().insert(body=userinfo).execute()
     return userid
 
+def resetUserPassword(userid_or_email, password, change_at_next_login=True, isTest=False):
+    """Reset a @makeitlabs.com Google Workspace user's password and optionally require change at next login."""
+    if not userid_or_email or not str(userid_or_email).strip():
+        raise ValueError("Missing userid or email for password reset")
+    target = str(userid_or_email).strip()
+    primary_email = target if '@' in target else f"{target}@{DOMAIN}"
+    if not primary_email.lower().endswith(f"@{DOMAIN}"):
+        raise ValueError(f"Refusing to reset password for non-{DOMAIN} account: {primary_email}")
+    if isTest:
+        logger.info("Test mode bypass - otherwise would reset Google password for: %s" % primary_email)
+    else:
+        service = _buildAdminService()
+        service.users().patch(
+            userKey=primary_email,
+            body={
+                'password': password,
+                'changePasswordAtNextLogin': bool(change_at_next_login),
+            },
+        ).execute()
+    return primary_email
+
 def _buildUserGmailService(user_email):
     """Create a Gmail API service delegated to act as a specific domain user.
     Used for managing per-user Gmail settings like forwarding.

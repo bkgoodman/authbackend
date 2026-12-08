@@ -44,6 +44,7 @@ def admin():
         return redirect(url_for('classes.admin'))
 
     events = Event.query.order_by(Event.name).all()
+    events.sort(key=lambda e: 0 if e.instructors.count() == 0 else 1)
     return render_template('class_admin.html', events=events)
 
 from dateutil import tz
