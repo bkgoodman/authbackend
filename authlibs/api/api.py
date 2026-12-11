@@ -1514,26 +1514,41 @@ def api_v1_prostore_auto_process():
     bins_q = addQuickAccessQuery(bins_q)
     bins = ProBin.addBinStatusStr(bins_q).all()
 
+    seen_bin_ids = set()
     for b in bins:
         pb = b.ProBin
+        if pb.id in seen_bin_ids:
+            continue
+        seen_bin_ids.add(pb.id)
+
         sub = Subscription.query.filter(Subscription.member_id == pb.member_id).order_by(
             (Subscription.active == 'true').desc(),
             Subscription.expires_date.desc()
         ).first()
         
-        # State machine logic
-        is_lapsed = sub is not None and sub.expires_date is not None and sub.expires_date < now
+        # State machine logic: a member is only in good standing for ProStore
+        # if they have an active Pro/ProDuo subscription that has not expired.
+        is_expired = sub is not None and sub.expires_date is not None and sub.expires_date < now
+        is_pro_plan = sub is not None and sub.rate_plan in ('pro', 'produo')
+        is_pro_active = (
+            sub is not None
+            and is_pro_plan
+            and sub.expires_date is not None
+            and sub.expires_date >= now
+            and b.active == "Active"
+        )
+        is_ineligible = not is_pro_active
         status_changed = False
 
-        if pb.status == ProBin.BINSTATUS_IN_USE and is_lapsed:
-            delta = now - sub.expires_date
-            if delta.days >= 85:
+        if pb.status == ProBin.BINSTATUS_IN_USE and is_ineligible:
+            ref_date = sub.expires_date if is_expired else pb.status_updated_at
+            if ref_date and (now - ref_date).days >= 85:
                 pb.status = ProBin.BINSTATUS_GRACE_PERIOD
                 pb.status_updated_at = now
                 status_changed = True
                 result['actions'].append(f"Bin {pb.id} moved to Grace Period")
                 
-        elif pb.status == ProBin.BINSTATUS_GRACE_PERIOD and is_lapsed:
+        elif pb.status == ProBin.BINSTATUS_GRACE_PERIOD and is_ineligible:
             if pb.status_updated_at:
                 delta = now - pb.status_updated_at
                 if delta.days >= 85:
@@ -1542,7 +1557,7 @@ def api_v1_prostore_auto_process():
                     status_changed = True
                     result['actions'].append(f"Bin {pb.id} moved to Forfeited")
                     
-        elif pb.status == ProBin.BINSTATUS_GRACE_PERIOD and not is_lapsed:
+        elif pb.status == ProBin.BINSTATUS_GRACE_PERIOD and is_pro_active:
             pb.status = ProBin.BINSTATUS_IN_USE
             pb.status_updated_at = now
             status_changed = True
@@ -1560,7 +1575,8 @@ def api_v1_prostore_auto_process():
         rcmd = []
         if b.waiverCount is None or b.waiverCount < 1: rcmd.append("NoWaiver")
         if b.active != "Active": rcmd.append("Subscription")
-        if b.rate_plan not in ('pro', 'produo'): rcmd.append("NonPro")
+        effective_rate_plan = sub.rate_plan if sub else b.rate_plan
+        if effective_rate_plan not in ('pro', 'produo'): rcmd.append("NonPro")
         
         # Check Dups
         for bbb in bins:

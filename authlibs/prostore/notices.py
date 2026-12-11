@@ -85,7 +85,8 @@ def sendnotices(bin_id,notices,debugOnly=False):
     debug['location']=bin.location
     if not debugOnly:
         try:
-            sendTo = f"{member.email}, {member.alt_email}"
+            recipients = [e.strip() for e in (member.email, member.alt_email) if e and e.strip()]
+            sendTo = ", ".join(recipients)
             #genericEmailSender("info@makeitlabs.com",member.email,"Your MakeIt Labs Pro-Storage Bin",text)
             #genericEmailSender("info@makeitlabs.com",member.alt_email,"Your MakeIt Labs Pro-Storage Bin",text)
             genericEmailSender("info@makeitlabs.com",sendTo,"Your MakeIt Labs Pro-Storage Bin",text)
