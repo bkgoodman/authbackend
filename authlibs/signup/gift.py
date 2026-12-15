@@ -384,7 +384,7 @@ def gift_list():
         stripe.api_key = current_app.config['globalConfig'].Config.get('Stripe', 'token')
         pis = list(
             stripe.PaymentIntent.search(
-                query='status:"succeeded" AND description~"Gift Membership"',
+                query='status:"succeeded" AND (-metadata["recipient"]:null OR -metadata["giftfrom"]:null OR -metadata["activated"]:null)',
                 expand=["data.latest_charge"],
                 limit=100,
             ).auto_paging_iter()
