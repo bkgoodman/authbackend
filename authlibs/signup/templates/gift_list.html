@@ -41,7 +41,7 @@
                     {% if g.redeemed %}
                         <span class="badge badge-success">Redeemed</span>
                     {% else %}
-                        <span class="badge badge-warning">Unredeemed</span>
+                        <a href="{{ url_for('gift.redeem', code=g.pi_id) }}" class="badge badge-warning" target="_blank" rel="noopener" title="Open redemption page">Unredeemed</a>
                     {% endif %}
                 </td>
                 <td>{{ g.redeemed_date or '-' }}</td>
