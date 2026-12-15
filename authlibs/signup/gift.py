@@ -373,5 +373,109 @@ def gift():
     return render_template('gift.html',debug=debug)
 
 
+@blueprint.route('/list', methods=['GET'])
+@login_required
+@roles_required(['Admin', 'Finance', 'Useredit'])
+def gift_list():
+    """Display purchased gift memberships from Stripe and their redemption status."""
+    gifts = []
+    error_msg = None
+    try:
+        stripe.api_key = current_app.config['globalConfig'].Config.get('Stripe', 'token')
+        pis = list(
+            stripe.PaymentIntent.search(
+                query='status:"succeeded" AND description~"Gift Membership"',
+                expand=["data.latest_charge"],
+                limit=100,
+            ).auto_paging_iter()
+        )
+        pis.sort(key=lambda p: p.get('created', 0), reverse=True)
+
+        sub_ids = []
+        parsed_pis = []
+        for pi in pis:
+            md = pi.get('metadata') or {}
+            activated = md.get('activated', '')
+            sub_id = None
+            if activated:
+                m = re.search(r'(sub_[A-Za-z0-9]+)', activated)
+                if m:
+                    sub_id = m.group(1)
+                    sub_ids.append(sub_id)
+            parsed_pis.append((pi, md, activated, sub_id))
+
+        subs_by_subid = {}
+        if sub_ids:
+            rows = (
+                db.session.query(Subscription, Member)
+                .outerjoin(Member, Subscription.member_id == Member.id)
+                .filter(Subscription.subid.in_(sub_ids))
+                .all()
+            )
+            for sub_rec, mem_rec in rows:
+                subs_by_subid[sub_rec.subid] = (sub_rec, mem_rec)
+
+        for pi, md, activated, sub_id in parsed_pis:
+            charge = pi.get('latest_charge') if isinstance(pi.get('latest_charge'), dict) else None
+            if not charge and isinstance(pi.get('charges'), dict) and pi['charges'].get('data'):
+                charge = pi['charges']['data'][0]
+
+            gift_from = (md.get('giftfrom') or '').strip()
+            billing_name = ((charge or {}).get('billing_details') or {}).get('name') or ''
+            purchaser_email = pi.get('receipt_email') or ((charge or {}).get('billing_details') or {}).get('email') or ''
+            purchaser = gift_from or billing_name or purchaser_email or 'Unknown'
+
+            recipient = (md.get('recipient') or '').strip()
+            if not recipient:
+                desc = pi.get('description') or ''
+                if desc.startswith('Gift Membership for '):
+                    recipient = desc[len('Gift Membership for '):].strip()
+
+            created_ts = pi.get('created')
+            purchase_date = datetime.fromtimestamp(created_ts).strftime('%Y-%m-%d %H:%M') if created_ts else ''
+
+            sub_rec, mem_rec = subs_by_subid.get(sub_id, (None, None)) if sub_id else (None, None)
+            redeemed = bool(activated)
+            redeemed_date = ''
+            member_name = ''
+            member_username = None
+            if sub_rec and sub_rec.created_date:
+                redeemed_date = sub_rec.created_date.strftime('%Y-%m-%d %H:%M')
+            elif mem_rec and mem_rec.time_created:
+                redeemed_date = mem_rec.time_created.strftime('%Y-%m-%d %H:%M')
+
+            if mem_rec:
+                member_username = mem_rec.member
+                member_name = f"{mem_rec.firstname or ''} {mem_rec.lastname or ''}".strip() or mem_rec.member
+            elif activated:
+                member_name = activated
+
+            gifts.append({
+                'pi_id': pi.get('id'),
+                'purchase_date': purchase_date,
+                'purchaser': purchaser,
+                'purchaser_email': purchaser_email,
+                'recipient': recipient,
+                'redeemed': redeemed,
+                'redeemed_date': redeemed_date,
+                'member_name': member_name,
+                'member_username': member_username,
+                'sub_id': sub_id,
+            })
+    except BaseException as e:
+        error_msg = str(e)
+        flash(f"Error loading gift memberships from Stripe: {e}", "danger")
+
+    redeemed_count = sum(1 for g in gifts if g['redeemed'])
+    return render_template(
+        'gift_list.html',
+        gifts=gifts,
+        total_count=len(gifts),
+        redeemed_count=redeemed_count,
+        unredeemed_count=len(gifts) - redeemed_count,
+        error_msg=error_msg,
+    )
+
+
 def register_pages(app):
 	app.register_blueprint(blueprint)
