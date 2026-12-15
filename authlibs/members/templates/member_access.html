@@ -126,9 +126,11 @@ $(function () {
           {% if a.ack_lockouts %}
             {% for ack in a.ack_lockouts %}
               <div>
-                <span class="badge badge-danger">Locked out: Pending acknowledgement</span>
+                <span class="badge badge-danger" data-toggle="tooltip" title="{{ ack.title }}">Locked out: Pending acknowledgement</span>
                 {% if a.myPerms >= 2 %}
-                  <a href="{{ url_for('resources.resource_acknowledgement_detail', resource=a.resource.name, ack_id=ack.id) }}">{{ ack.title }}</a>
+                  <a href="javascript:doAckAction('{{ url_for('resources.resource_acknowledgement_detail', resource=a.resource.name, ack_id=ack.id) }}', 'resend');" class="btn btn-sm btn-primary">Resend</a>
+                  <a href="javascript:doAckAction('{{ url_for('resources.resource_acknowledgement_detail', resource=a.resource.name, ack_id=ack.id) }}', 'manual_ack');" class="btn btn-sm btn-warning">Manual Ack</a>
+                  <a href="{{ url_for('resources.resource_acknowledgement_detail', resource=a.resource.name, ack_id=ack.id) }}" class="btn btn-sm btn-info">View</a>
                 {% else %}
                   {{ ack.title }}
                 {% endif %}
@@ -234,8 +236,21 @@ $(function () {
   </form>
 </div>
 
+<form id="ackActionForm" method="post" style="display:none;">
+  <input type="hidden" id="ack_action" name="action" value=""/>
+  <input type="hidden" name="member_id" value="{{ rec.id }}"/>
+  <input type="hidden" name="next" value="{{ request.path }}"/>
+</form>
+
 {# LOCKOUT MODAL #}
 <script type="text/javascript">
+  function doAckAction(url, action) {
+    var f = document.getElementById('ackActionForm');
+    f.action = url;
+    document.getElementById('ack_action').value = action;
+    f.submit();
+  }
+
   function dolockbutton(action,name,reason,id){
     var x = $('#lockmodaltext')[0];
     var tb = $('#lockout_reason')[0];

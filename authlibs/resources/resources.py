@@ -1664,6 +1664,9 @@ def resource_acknowledgement_detail(resource, ack_id):
             db.session.commit()
             authutil.kick_backend()
             flash("Manually acknowledged.", "success")
+        next_url = request.form.get('next')
+        if next_url and next_url.startswith('/'):
+            return redirect(next_url)
             
     raw_users = db.session.query(AcknowledgementUser, Member).join(Member).filter(AcknowledgementUser.acknowledgement_id == ack.id).all()
     dedup_by_member = {}
