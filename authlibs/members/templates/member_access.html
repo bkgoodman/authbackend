@@ -21,6 +21,7 @@ $(function () {
 		  <th>Allowed</th>
 		  <th>Permissions</th>
 		  <th>Endorsements</th>
+		  <th>Status</th>
 		</tr>
 		{% for a in access %}
 		  <tr>
@@ -121,6 +122,18 @@ $(function () {
 "></a>
             </span>
             {% endif %}
+          {% endif %}
+          {% if a.ack_lockouts %}
+            {% for ack in a.ack_lockouts %}
+              <div>
+                <span class="badge badge-danger">Locked out: Pending acknowledgement</span>
+                {% if a.myPerms >= 2 %}
+                  <a href="{{ url_for('resources.resource_acknowledgement_detail', resource=a.resource.name, ack_id=ack.id) }}">{{ ack.title }}</a>
+                {% else %}
+                  {{ ack.title }}
+                {% endif %}
+              </div>
+            {% endfor %}
           {% endif %}
         </td>
 		  </tr>
