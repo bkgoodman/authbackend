@@ -702,6 +702,17 @@ def member_editaccess(id):
 
 
     # Put all the records together for renderer
+    from authlibs.db_models import Acknowledgement, AcknowledgementUser
+    pending_acks_by_res = {}
+    pending_acks = db.session.query(Acknowledgement.resource_id, Acknowledgement.id, Acknowledgement.title).join(AcknowledgementUser).filter(
+        AcknowledgementUser.member_id == member.id,
+        AcknowledgementUser.time_acknowledged == None,
+        Acknowledgement.enforce_on != None,
+        Acknowledgement.enforce_on <= db.func.DateTime('now')
+    ).all()
+    for res_id, ack_id, ack_title in pending_acks:
+        pending_acks_by_res.setdefault(res_id, []).append({'id': ack_id, 'title': ack_title})
+
     access = []
     for (r,active,level,lockout_reason,permissions) in q.all():
         (myPerms,levelTxt)=authutil.getResourcePrivs(resource=r)
@@ -724,7 +735,7 @@ def member_editaccess(id):
             if permissions and p.lower() in permissions.strip().lower().split(): haspriv=True
             if permissions and ("pending_"+p).lower() in permissions.strip().lower().split(): pending=True
             permflags.append({'name':p,'haspriv':haspriv,'pending':pending})
-        access.append({'resource':r,'active':active,'level':level,'myPerms':myPerms,'levelText':levelText,'lockout_reason':lockout_reason,'permflags':permflags})
+        access.append({'resource':r,'active':active,'level':level,'myPerms':myPerms,'levelText':levelText,'lockout_reason':lockout_reason,'permflags':permflags,'ack_lockouts':pending_acks_by_res.get(r.id, [])})
     allowsave=False
     if (current_user.privs('Useredit')): allowsave=True
     elif (accesslib.user_is_authorizor(current_user)): allowsave=True
