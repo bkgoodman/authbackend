@@ -1,0 +1,66 @@
+{% extends "layout_bootstrap.html" %}
+{% block body %}
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2>Gift Memberships</h2>
+        <div>
+            <span class="badge badge-secondary">{{ total_count }} Total</span>
+            <span class="badge badge-success">{{ redeemed_count }} Redeemed</span>
+            <span class="badge badge-warning">{{ unredeemed_count }} Unredeemed</span>
+        </div>
+    </div>
+
+    {% if gifts %}
+    <table class="table table-striped table-hover table-sm">
+        <thead>
+            <tr>
+                <th>Purchase Date</th>
+                <th>From (Purchaser)</th>
+                <th>To (Recipient)</th>
+                <th>Stripe Purchase</th>
+                <th>Status</th>
+                <th>Redeemed Date</th>
+                <th>Member</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for g in gifts %}
+            <tr>
+                <td>{{ g.purchase_date }}</td>
+                <td>
+                    {{ g.purchaser }}
+                    {% if g.purchaser_email and g.purchaser_email != g.purchaser %}
+                        <br><small class="text-muted">{{ g.purchaser_email }}</small>
+                    {% endif %}
+                </td>
+                <td>{{ g.recipient or '-' }}</td>
+                <td>
+                    <a href="https://dashboard.stripe.com/payments/{{ g.pi_id }}" target="_blank" rel="noopener">{{ g.pi_id }}</a>
+                </td>
+                <td>
+                    {% if g.redeemed %}
+                        <span class="badge badge-success">Redeemed</span>
+                    {% else %}
+                        <span class="badge badge-warning">Unredeemed</span>
+                    {% endif %}
+                </td>
+                <td>{{ g.redeemed_date or '-' }}</td>
+                <td>
+                    {% if g.member_username %}
+                        <a href="{{ url_for('members.member_show', id=g.member_username) }}">{{ g.member_name }}</a>
+                        <small class="text-muted">({{ g.member_username }})</small>
+                    {% elif g.member_name %}
+                        {{ g.member_name }}
+                    {% else %}
+                        -
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% elif not error_msg %}
+    <p class="text-muted">No gift memberships found.</p>
+    {% endif %}
+</div>
+{% endblock %}

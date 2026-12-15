@@ -246,6 +246,13 @@ def get_raw_menu():
                     'importance':1150
             },
             {
+                    'privs':['Finance','Useredit'],
+                    'url':url_for('gift.gift_list'),
+                    'title':"Gift Memberships",
+                    'alt':"View purchased and redeemed gift memberships",
+                    'importance':1160
+            },
+            {
                     'url':url_for('classes.my_classes'),
                     'title':"My Classes",
                     'alt':"View your upcoming classes",
