@@ -382,13 +382,15 @@ def gift_list():
     error_msg = None
     try:
         stripe.api_key = current_app.config['globalConfig'].Config.get('Stripe', 'token')
-        pis = list(
-            stripe.PaymentIntent.search(
-                query='status:"succeeded" AND (-metadata["recipient"]:null OR -metadata["giftfrom"]:null OR -metadata["activated"]:null)',
+        pis = [
+            pi
+            for pi in stripe.PaymentIntent.search(
+                query='-metadata["recipient"]:null OR -metadata["giftfrom"]:null OR -metadata["activated"]:null',
                 expand=["data.latest_charge"],
                 limit=100,
             ).auto_paging_iter()
-        )
+            if pi.get('status') == 'succeeded'
+        ]
         pis.sort(key=lambda p: p.get('created', 0), reverse=True)
 
         sub_ids = []
