@@ -11,6 +11,7 @@ from authlibs.slackutils import automatch_missing_slack_ids,add_user_to_channel,
 from authlibs.members.notices import send_all_notices
 
 from authlibs.autoplot.autoplot import autoplot_api
+from authlibs.signboard.banner import refresh_banner_events, read_banner_cache
 from . import slackapi
 import stripe
 import base64
@@ -976,9 +977,38 @@ def api_cron_nightly():
     automatch_missing_slack_ids()
   except:
     logger.info("Error in nightly slack sync")
+  try:
+    events, _ = refresh_banner_events()
+    logger.info("Nightly banner events cache refreshed (%d events)", len(events))
+  except Exception as exc:
+    logger.error("Error in nightly banner events refresh: %s", exc)
   authutil.kick_backend()
   logger.info("Nightly CRON finished")
   return (json_dump({'status':'ok'}), 200, {'Content-type': 'text/plain'})
+
+@blueprint.route('/cron/banner_events', methods=['GET', 'POST'])
+@api_only
+def api_cron_banner_events():
+  logger.info("Banner events refresh started")
+  try:
+    events, _ = refresh_banner_events()
+    logger.info("Banner events refresh finished (%d events)", len(events))
+    return (
+      json_dump({
+        'status': 'ok',
+        'count': len(events),
+        'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat()
+      }),
+      200,
+      {'Content-type': 'application/json'}
+    )
+  except Exception as exc:
+    logger.error("Banner events refresh failed: %s", exc)
+    return (
+      json_dump({'status': 'error', 'reason': 'Banner events refresh failed'}),
+      500,
+      {'Content-type': 'application/json'}
+    )
 
 @blueprint.route('/cron/weekly_notices', methods=['GET'])
 @api_only
@@ -1630,4 +1660,20 @@ def get_resource_notices(resource):
         })
         
     return json_dump(result), 200, {'Access-Control-Allow-Origin': '*', 'Content-type': 'application/json'}
+
+@blueprint.route('/v1/banner_events', methods=['GET', 'OPTIONS'])
+def get_banner_events():
+    cors_headers = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+    }
+    if request.method == 'OPTIONS':
+        return "", 200, cors_headers
+
+    events = read_banner_cache()
+    headers = dict(cors_headers)
+    headers['Content-Type'] = 'application/json'
+    headers['Cache-Control'] = 'public, max-age=300'
+    return json.dumps(events), 200, headers
 
