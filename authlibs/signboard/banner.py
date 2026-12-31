@@ -14,8 +14,8 @@ from .signboard import get_calendar_events, get_eventbrite_events
 logger = logging.getLogger(__name__)
 
 DEFAULT_FALLBACK_URL = "https://www.makeitlabs.com/event-calendar"
-DEFAULT_MAX_EVENTS = 6
-DEFAULT_LOOKAHEAD_DAYS = 14
+DEFAULT_MAX_EVENTS = 10
+DEFAULT_LOOKAHEAD_DAYS = 8
 DEFAULT_CACHE_FILENAME = "banner_events_cache.json"
 LOCAL_TZ = tz.gettz("America/New_York")
 

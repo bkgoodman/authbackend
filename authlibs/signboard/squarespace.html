@@ -1,0 +1,195 @@
+<!-- Squarespace code block to include on web site -->
+<div id="mil-upcoming-wrap" class="mil-upcoming-wrap" hidden>
+    <span class="mil-upcoming-label">Upcoming</span>
+    <div class="mil-upcoming-viewport">
+        <div class="mil-upcoming-track" id="mil-upcoming-track"></div>
+    </div>
+    <a class="mil-upcoming-all" href="https://auth.makeitlabs.com/cgi/classes.cgi">All Events &rarr;</a>
+</div>
+
+<style>
+    .mil-upcoming-wrap {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 0;
+        margin: 16px 0 24px;
+        border-top: 1px solid #e6e6e6;
+        border-bottom: 1px solid #e6e6e6;
+        font-family: inherit;
+        font-size: 13px;
+    }
+
+    .mil-upcoming-label {
+        flex-shrink: 0;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        font-size: 11px;
+        color: #555;
+    }
+
+    .mil-upcoming-viewport {
+        position: relative;
+        flex: 1;
+        overflow: hidden;
+        /* Soft fade on left and right edges */
+        -webkit-mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent);
+        mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent);
+    }
+
+    .mil-upcoming-track {
+        display: flex;
+        width: max-content;
+        gap: 8px;
+        padding: 2px 0;
+        animation: mil-marquee 28s linear infinite;
+        will-change: transform;
+    }
+
+    /* Pause on hover or keyboard focus, but not sticky mouse-click focus */
+    .mil-upcoming-viewport:hover .mil-upcoming-track,
+    .mil-upcoming-viewport:has(:focus-visible) .mil-upcoming-track {
+        animation-play-state: paused;
+    }
+
+    @keyframes mil-marquee {
+        from {
+            transform: translateX(0);
+        }
+
+        to {
+            transform: translateX(-50%);
+        }
+    }
+
+    .mil-pill {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid #ddd;
+        background: #fafafa;
+        color: #222 !important;
+        text-decoration: none !important;
+        white-space: nowrap;
+        transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .mil-pill:hover {
+        border-color: #f59b23;
+        /* Match your Bryant Hill orange */
+        background: #fff8ef;
+    }
+
+    .mil-pill--highlight {
+        border-color: #f59b23;
+        background: #fff8ef;
+    }
+
+    .mil-pill-date {
+        font-weight: 700;
+        color: #d97e00;
+    }
+
+    .mil-upcoming-all {
+        flex-shrink: 0;
+        font-weight: 600;
+        color: #d97e00 !important;
+        text-decoration: none !important;
+        white-space: nowrap;
+    }
+
+    .mil-upcoming-all:hover {
+        text-decoration: underline !important;
+    }
+
+    /* Respect OS reduced-motion setting by falling back to manual scroll */
+    @media (prefers-reduced-motion: reduce) {
+        .mil-upcoming-viewport {
+            overflow-x: auto;
+            -webkit-mask-image: none;
+            mask-image: none;
+        }
+
+        .mil-upcoming-track {
+            animation: none;
+        }
+    }
+
+    @media (max-width: 640px) {
+        .mil-upcoming-label {
+            display: none;
+        }
+
+        .mil-upcoming-wrap {
+            gap: 8px;
+        }
+    }
+</style>
+
+<script>
+    (function () {
+        const FEED_URL = "https://auth.makeitlabs.com/authit/api/v1/banner_events";
+        const MAX_ITEMS = 6;
+
+        const wrap = document.getElementById("mil-upcoming-wrap");
+        const track = document.getElementById("mil-upcoming-track");
+        if (!wrap || !track) return;
+
+        function buildPill(ev) {
+            const a = document.createElement("a");
+            a.className = "mil-pill" + (ev.highlight ? " mil-pill--highlight" : "");
+            a.href = ev.url || "https://auth.makeitlabs.com/cgi/classes.cgi";
+            if (ev.url && ev.url.startsWith("http")) {
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+            }
+
+            // Release focus after click so the marquee resumes cleanly
+            a.addEventListener("click", () => {
+                setTimeout(() => a.blur(), 100);
+            });
+
+            const dateSpan = document.createElement("span");
+            dateSpan.className = "mil-pill-date";
+            dateSpan.textContent = ev.date;
+
+            const sep = document.createTextNode("·");
+            const titleSpan = document.createElement("span");
+            titleSpan.textContent = ev.title;
+
+            a.appendChild(dateSpan);
+            a.appendChild(sep);
+            a.appendChild(titleSpan);
+            return a;
+        }
+
+        fetch(FEED_URL, { mode: "cors" })
+            .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
+            .then(items => {
+                if (!Array.isArray(items) || items.length === 0) return;
+                const subset = items.slice(0, MAX_ITEMS);
+
+                // Append the list twice so translating -50% loops seamlessly
+                const frag = document.createDocumentFragment();
+                subset.forEach(ev => frag.appendChild(buildPill(ev)));
+                subset.forEach(ev => {
+                    const clone = buildPill(ev);
+                    clone.setAttribute("aria-hidden", "true");
+                    clone.tabIndex = -1;
+                    frag.appendChild(clone);
+                });
+
+                track.appendChild(frag);
+                // Scale speed slightly with item count so it feels consistent
+                track.style.animationDuration = Math.max(18, subset.length * 5) + "s";
+                wrap.hidden = false;
+            })
+            .catch(() => {
+                // Fail silently if feed is down
+            });
+    })();
+</script>
