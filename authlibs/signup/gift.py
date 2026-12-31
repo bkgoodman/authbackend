@@ -30,6 +30,17 @@ def sanistring(str):
     return str.strip()
 
 
+def _is_valid_gift_payment_intent(pi):
+    """Verify that a Stripe PaymentIntent is a paid, genuine gift membership purchase."""
+    if not pi or pi.get('status') != 'succeeded':
+        return False
+    md = pi.get('metadata') or {}
+    desc = pi.get('description') or ''
+    if 'recipient' in md or 'giftfrom' in md or desc.startswith('Gift Membership'):
+        return True
+    return False
+
+
 @blueprint.route('/gift_payment', methods=['GET','POST'])
 def gift_payment():
     try:
@@ -195,8 +206,12 @@ def redeem_activate(code=None):
     # Re-Verify that gift purchase is valid and has not been redeemed
     try:
         pi = stripe.PaymentIntent.retrieve(code)
-        md = pi['metadata']
+        md = pi.get('metadata') or {}
         debug += "\n\n"+str(md)
+
+        if not _is_valid_gift_payment_intent(pi):
+            flash('The specified redemption code is not a valid paid gift membership. If you believe you have received this message in error, please email info@makeitlabs.com for help.', 'danger')
+            return redirect(url_for("gift.redeem"))
 
         if 'activated' in md:
             flash ('This gift membership has already been activated. if you believe you have received this message in error, please email info@makeitlabs.com for help.','danger')
@@ -210,6 +225,25 @@ def redeem_activate(code=None):
         flash (f"\nError getting code (2): {e} {type(e)}","danger")
         return redirect(url_for("gift.redeem"))
 
+    # Acquire a short-lived lock and mark the PaymentIntent as activating BEFORE
+    # creating the subscription/member to prevent concurrent double-redemption.
+    r = redis.Redis()
+    lock_key = f"gift_redeem_lock/{code}"
+    if not r.set(lock_key, "1", nx=True, ex=60):
+        flash('This gift membership is currently being activated. Please wait a moment and check your email.', 'warning')
+        return redirect(url_for("gift.redeem"))
+
+    try:
+        stripe.PaymentIntent.modify(
+            code,
+            metadata={"activated": f"Pending for {firstname} {lastname}"},
+        )
+    except BaseException as e:
+        r.delete(lock_key)
+        logger.error(f"Could not lock Gift Purchase {code} as activating: {e}")
+        flash("Could not process gift redemption right now. Please try again or email info@makeitlabs.com for help.", "danger")
+        return redirect(url_for("gift.redeem"))
+
     fullname = f"{firstname} {lastname}"
     # Create new Customer
     try:
@@ -220,6 +254,11 @@ def redeem_activate(code=None):
           description=fullname
         )
     except BaseException as e:
+        try:
+            stripe.PaymentIntent.modify(code, metadata={"activated": ""})
+        except BaseException:
+            pass
+        r.delete(lock_key)
         flash (f"\nError creating customer: {e}","danger")
         return redirect(url_for("gift.redeem"))
 
@@ -252,6 +291,11 @@ def redeem_activate(code=None):
                 ],
         )
     except BaseException as e:
+        try:
+            stripe.PaymentIntent.modify(code, metadata={"activated": ""})
+        except BaseException:
+            pass
+        r.delete(lock_key)
         flash (f"\nError creating subscription: {e}","danger")
         return redirect(url_for("gift.redeem"))
 
@@ -325,11 +369,15 @@ def redeem(code=None):
     debug=f"code = {code}"
     try:
         pi = stripe.PaymentIntent.retrieve(code)
-        md = pi['metadata']
+        md = pi.get('metadata') or {}
         recip = "New Member"
         if 'recipient' in md:
             recip = md['recipient']
         debug += "\n\n"+str(md)
+
+        if not _is_valid_gift_payment_intent(pi):
+            flash('The specified redemption code is not a valid paid gift membership. If you believe you have received this message in error, please email info@makeitlabs.com for help.', 'danger')
+            return redirect(url_for("gift.redeem"))
 
         if 'activated' in md:
             flash ('This gift membership has already been activated. if you believe you have received this message in error, please email info@makeitlabs.com for help.','danger')

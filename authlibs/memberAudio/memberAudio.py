@@ -60,8 +60,8 @@ def audio():
                            phone=current_user.phone or '')
 
 
-@login_required
 @blueprint.route('/get', methods=['GET'])
+@login_required
 def getAudio():
     s = Subscription.query.filter(current_user.id == Subscription.member_id).order_by(
         (Subscription.active == 'true').desc(),
@@ -96,8 +96,8 @@ def getAudio():
                 status=200
             )
 
-@login_required
 @blueprint.route('/delete', methods=['GET'])
+@login_required
 def deleteAudio():
     s = Subscription.query.filter(current_user.id == Subscription.member_id).order_by(
         (Subscription.active == 'true').desc(),

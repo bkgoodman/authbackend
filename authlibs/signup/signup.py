@@ -316,6 +316,11 @@ def postpay():
     debug += "\n\nSubscription:\n\n"
     debug += str(sub)
 
+    if sub.get('status') not in ('active', 'trialing'):
+        logger.warning(f"Signup postpay: subscription {sub.get('id')} has non-active status {sub.get('status')}")
+        flash("Your payment has not completed. Please try again or contact info@makeitlabs.com for assistance.", "danger")
+        return redirect(url_for("signup.signup"))
+
     # Reconstruct sessiondata if Redis session expired or was missing
     if sessiondata is None:
         sessiondata = {}
@@ -474,12 +479,16 @@ def survey():
 
     results = datetime.now().isoformat()+": "
     for x in request.form:
-        if x.startswith("other_"):
-            s = request.form.get(x).replace("\"","'")
-            s = s.replace(" ","_")
-            results += f"{x}: \"{s}\" "
+        key = re.sub(r'[\r\n]+', ' ', str(x))[:64]
+        if key.startswith("other_"):
+            s = re.sub(r'[\r\n]+', ' ', str(request.form.get(x, '')))[:256]
+            s = s.replace("\"","'").replace(" ","_")
+            results += f"{key}: \"{s}\" "
         else:
-            results += f"{x} "
+            results += f"{key} "
+        if len(results) > 2000:
+            results = results[:2000]
+            break
 
     with open("survey.txt","a") as fd:
         fd.write(results+"\n")
@@ -496,10 +505,11 @@ def payment():
 
     #return render_template('debug.html',debug=debug)
 
+    ALLOWED_SIGNUP_PLANS = {'hobbyist', 'pro', 'produo', 'militarypro'}
     mtype = request.form.get("membershipType")
 
-    if not mtype:
-        flash("Please select a membership type")
+    if not mtype or mtype not in ALLOWED_SIGNUP_PLANS:
+        flash("Please select a valid membership type")
         return redirect(url_for("signup.signup"))
 
     firstname = authutil.sanitize_name(request.form.get("firstname"))

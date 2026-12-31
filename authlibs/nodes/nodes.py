@@ -173,6 +173,7 @@ def node_delete(node):
     return redirect(url_for('nodes.nodes'))
 
 @blueprint.route('/<string:node>/list', methods=['GET'])
+@login_required
 def node_showusers(node):
     """(Controller) Display users who are authorized to use this node"""
     tid = (node)

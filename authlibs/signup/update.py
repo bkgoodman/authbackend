@@ -15,6 +15,7 @@ import re
 import socket
 import redis
 import hashlib
+import hmac
 import base64
 from pytz import UTC
 from flask import make_response
@@ -74,16 +75,15 @@ def fix2(digest,now,email):
     debug=f"{digest}\n{now}\n{email}"
     message=""
 
-    # Verify digest
+    # Verify digest using HMAC-SHA256 and constant-time comparison
     secret_key =  current_app.config['globalConfig'].Config.get('General','SecretKey')
-    sha = hashlib.sha256()
-    sha.update(secret_key.encode('utf-8'))
-    sha.update(email.encode('utf-8'))
-    sha.update(now.to_bytes(8,byteorder="big"))
+    mac = hmac.new(secret_key.encode('utf-8'), digestmod=hashlib.sha256)
+    mac.update(email.encode('utf-8'))
+    mac.update(now.to_bytes(8,byteorder="big"))
 
-    calc_digest = base64.urlsafe_b64encode(sha.digest()).decode()
+    calc_digest = base64.urlsafe_b64encode(mac.digest()).decode()
 
-    if (calc_digest != digest):
+    if not hmac.compare_digest(calc_digest, digest):
         return render_template('message.html',title="Update or Reactivate Membership",message="Invalid Link")
 
     currenttime = int(datetime.utcnow().timestamp())
@@ -148,8 +148,8 @@ def fix2(digest,now,email):
             pass
     baseurl = current_app.config['globalConfig'].Config.get('General','baseurl')
 
-    # Check for action parameter
-    action = request.args.get('action')
+    # Check for action parameter (require POST for state-changing cancel/reactivate)
+    action = request.form.get('action') if request.method == 'POST' else request.args.get('action')
 
     # Handle specific actions
     if action == 'updatecc':
@@ -163,7 +163,7 @@ def fix2(digest,now,email):
         )
         return redirect(session.url, code=303)
 
-    if action == 'cancel':
+    if action == 'cancel' and request.method == 'POST':
         # Cancel the active subscription
         ss = stripe.Subscription.list(customer=custids[0], status='all')
         cancelable_subs = [s for s in ss.get('data', []) if s.get('status') in ('active', 'trialing', 'past_due', 'unpaid')]
@@ -179,7 +179,7 @@ def fix2(digest,now,email):
             return render_template('message.html', title="No Active Subscription",
                 message="No active subscription was found to cancel.")
 
-    if action == 'reactivate':
+    if action == 'reactivate' and request.method == 'POST':
         # Reactivate with existing card on file
         return reactivate_subscription(c, custids[0], subids[0], debug)
 
@@ -209,7 +209,8 @@ def fix2(digest,now,email):
         })
         options.append({
             'label': 'Cancel Membership',
-            'url': url_for('membershipupdate.fix2', digest=digest, now=now, email=email, action='cancel'),
+            'url': url_for('membershipupdate.fix2', digest=digest, now=now, email=email),
+            'action': 'cancel',
             'confirm': True
         })
         if sub_status in ('past_due', 'unpaid'):
@@ -223,7 +224,8 @@ def fix2(digest,now,email):
             card_label = f'Reactivate with Existing Card (ending in {card_last4})' if card_last4 else 'Reactivate with Existing Card on File'
             options.append({
                 'label': card_label,
-                'url': url_for('membershipupdate.fix2', digest=digest, now=now, email=email, action='reactivate'),
+                'url': url_for('membershipupdate.fix2', digest=digest, now=now, email=email),
+                'action': 'reactivate',
                 'confirm': True
             })
             options.append({
@@ -284,23 +286,20 @@ def fix():
 
         now = int(datetime.utcnow().timestamp())
         secret_key =  current_app.config['globalConfig'].Config.get('General','SecretKey')
-        sha = hashlib.sha256()
-        sha.update(secret_key.encode('utf-8'))
-        sha.update(target_email.encode('utf-8'))
-        sha.update(now.to_bytes(8,byteorder="big"))
+        mac = hmac.new(secret_key.encode('utf-8'), digestmod=hashlib.sha256)
+        mac.update(target_email.encode('utf-8'))
+        mac.update(now.to_bytes(8,byteorder="big"))
 
         baseurl = current_app.config['globalConfig'].Config.get('General','baseurl')
-        digest = base64.urlsafe_b64encode(sha.digest()).decode()
+        digest = base64.urlsafe_b64encode(mac.digest()).decode()
         url = baseurl+url_for("membershipupdate.fix2",now=now,digest=digest,email=target_email)
-        debug += f"UTCNOW: {now}\n"
-        debug += f"Digest: {digest}\n"
-        debug += f"URL: {url}\n"
-        debug += f"Debug {isDebug} type: {type(isDebug)}\n"
         emailtext=f"Go to this URL to update your membership: {url}\n\n(Link will expire shortly)\n"
 
     message = ""
     if isDebug:
-        debug += "\n\nDebug mode enabled - Email NOT sent - Email Text:\n\n"+emailtext
+        logger.debug(f"Debug mode enabled - Email NOT sent for {email} - URL: {url}")
+        debug = "Debug mode enabled - Email NOT sent (link logged to server log)."
+        message = "Debug mode enabled - Email NOT sent."
     else:
         debug = ""
         message="A message has been sent from info@makeitlabs.com to the email address on-file for this membership, if one has been found. (Make sure it does not go to spam folder)."
@@ -314,8 +313,8 @@ def fix():
                 for r_email in recipients:
                     genericEmailSender("info@makeitlabs.com",r_email,"Fix Membership Link",emailtext)
             except BaseException as e:
-                print (f"Email error: {e}")
-                message=f"An error has occured trying to send email - use this link directly, instead: {url}"
+                logger.error(f"Email error sending membership update link: {e}")
+                message="An error occurred trying to send email. Please try again later or email info@makeitlabs.com for assistance."
     return render_template('message.html',message=message,debug=debug)
 
 

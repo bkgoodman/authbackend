@@ -343,6 +343,7 @@ def testdata():
 def create_routes():
     @app.route('/whoami')
     @app.route('/test/anyone')
+    @login_required
     def TestAnyone():
         logger.debug("Debug test")
         logger.error("Error test")
@@ -358,6 +359,7 @@ def create_routes():
         return testdata()
 
     @app.route('/test/oauth')
+    @login_required
     #@google.authorization_required
     def TestOauth():
         return testdata()

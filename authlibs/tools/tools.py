@@ -150,6 +150,7 @@ def tool_delete(tool):
         return redirect(url_for('tools.tools'))
 
 @blueprint.route('/<string:tool>/list', methods=['GET'])
+@login_required
 def tool_showusers(tool):
         """(Controller) Display users who are authorized to use this tool"""
         tid = (tool)

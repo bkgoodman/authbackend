@@ -115,6 +115,16 @@ def get_event_attendees(eventbrite_id):
 
 @classes_bp.route('/api/cron_sync')
 def cron_sync():
+    # Allow either a logged-in Classes/Admin user (from class_admin UI) or a valid API key (from cron)
+    authorized = False
+    if current_user.is_authenticated and (current_user.privs('Classes') or current_user.privs('Admin')):
+        authorized = True
+    elif request.authorization:
+        from authlibs.api.api import check_api_access
+        if check_api_access(request.authorization.username, request.authorization.password):
+            authorized = True
+    if not authorized:
+        return jsonify({"status": "error", "message": "Unauthorized"}), 401
     from .eventbrite import sync_events, notify_instructors
     success, msg = sync_events()
     if success:
