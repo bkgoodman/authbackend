@@ -19,3 +19,4 @@ backups/
 *.docker
 **/*.key
 cgimisc/vars.py
+banner_events_cache.json
