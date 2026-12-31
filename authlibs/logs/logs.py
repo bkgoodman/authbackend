@@ -454,6 +454,7 @@ def logs():
 
 
 @blueprint.route('/kiosk/<string:ke>')
+@login_required
 def kioskentry(ke):
   ke = ke.replace("/","")
   ke = ke.replace(".","")
@@ -493,6 +494,8 @@ def generate_large_csv():
     return Response(generate(), mimetype='text/csv')
 
 @blueprint.route('/train/<string:ke>')
+@login_required
+@roles_required(['Admin'])
 def kiosktrain(ke):
   ke = ke.replace("/","")
   ke = ke.replace(".","")

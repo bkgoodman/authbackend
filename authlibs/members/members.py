@@ -1248,6 +1248,7 @@ def payment_update(id):
   return (render_template("update_payment.html",rec=x,customer=customer))
 
 @blueprint.route('/test', methods=['GET'])
+@login_required
 def bkgtest():
     names=['frontdoor','woodshop','laser']
     result={}

@@ -46,8 +46,8 @@ def info():
     return render_template('photo.html',member=current_user,hascurrent=hascurrent,plates=current_user.plates)
 
 
-@login_required
 @blueprint.route('/get', methods=['GET'])
+@login_required
 def getPhoto():
     folderPath = None
     if current_app.config['globalConfig'].Config.has_option('General','MemberPhotoPath'):
@@ -74,8 +74,8 @@ def getPhoto():
                 status=200
             )
 
-@login_required
 @blueprint.route('/getMemberThumbnail/<int:mid>', methods=['GET'])
+@login_required
 def getMemberThumbnail(mid):
     folderPath = None
     if current_app.config['globalConfig'].Config.has_option('General','MemberPhotoPath'):

@@ -163,8 +163,9 @@ def get_unmatched_members():
 
 
 def create_routes(app):
-    @roles_required(['Admin','Finance','Useredit'])
     @app.route('/slack', methods=['GET','POST'])
+    @login_required
+    @roles_required(['Admin','Finance','Useredit'])
     def slack_page():
         if "Undo" in request.form:
             m = Member.query.filter(Member.member==request.form['member_id']).one()

@@ -433,6 +433,7 @@ def showuser_sort(a,b):
 
 	
 @blueprint.route('/<string:resource>/list', methods=['GET'])
+@login_required
 def resource_showusers(resource):
     debug=[]
     """(Controller) Display users who are authorized to use this resource"""

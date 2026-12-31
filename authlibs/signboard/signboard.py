@@ -151,6 +151,7 @@ def signboard():
 
 # Show DEBUG signboard
 @blueprint.route('/_signboard_debug')
+@login_required
 def signboard_debug():
     return do_signboard(debug=True)
 
@@ -575,6 +576,7 @@ def _get_signs():
     return  Sign.query.all()
 
 @blueprint.route('/social_events', methods=['GET'])
+@login_required
 def social_events():
     """Render a form to select and edit events for social media"""
     start_date_str = request.args.get('start_date', '').strip()
@@ -646,6 +648,7 @@ def social_events():
                            default_date_range=default_date_range)
 
 @blueprint.route('/social_events/generate', methods=['POST'])
+@login_required
 def social_events_generate():
     """Process form and render SVG inside an HTML wrapper"""
     events = []
