@@ -373,11 +373,8 @@ def gift():
     return render_template('gift.html',debug=debug)
 
 
-@blueprint.route('/list', methods=['GET'])
-@login_required
-@roles_required(['Admin', 'Finance', 'Useredit'])
-def gift_list():
-    """Display purchased gift memberships from Stripe and their redemption status."""
+def get_gift_memberships():
+    """Fetch purchased gift memberships from Stripe and their redemption status."""
     gifts = []
     error_msg = None
     try:
@@ -466,7 +463,17 @@ def gift_list():
             })
     except BaseException as e:
         error_msg = str(e)
-        flash(f"Error loading gift memberships from Stripe: {e}", "danger")
+    return gifts, error_msg
+
+
+@blueprint.route('/list', methods=['GET'])
+@login_required
+@roles_required(['Admin', 'Finance', 'Useredit'])
+def gift_list():
+    """Display purchased gift memberships from Stripe and their redemption status."""
+    gifts, error_msg = get_gift_memberships()
+    if error_msg:
+        flash(f"Error loading gift memberships from Stripe: {error_msg}", "danger")
 
     redeemed_count = sum(1 for g in gifts if g['redeemed'])
     return render_template(
