@@ -46,7 +46,30 @@
     <h2>Member Orientation</h2>
     <p>Most recent new member signups</p>
     <p class="text-info"><small><strong>Tip:</strong> Click "Not on file" badges to quickly add waivers</small></p>
-    
+
+    <div class="mb-3">
+        <button class="btn btn-outline-info" type="button" data-toggle="collapse" data-target="#giftRecipientsCollapse" aria-expanded="false" aria-controls="giftRecipientsCollapse">
+            Gift Recipients
+            {% if gift_unredeemed %}
+                <span class="badge badge-warning ml-1">{{ gift_unredeemed }} Unredeemed</span>
+            {% else %}
+                <span class="badge badge-secondary ml-1">{{ gift_total }}</span>
+            {% endif %}
+        </button>
+    </div>
+    <div class="collapse mb-4" id="giftRecipientsCollapse">
+        <div class="card card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h4 class="mb-0">Gift Recipients</h4>
+                <a href="{{ url_for('gift.gift_list') }}" class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener">Full Gift List</a>
+            </div>
+            {% if gift_error %}
+                <div class="alert alert-danger mb-2">Error loading gift memberships from Stripe: {{ gift_error }}</div>
+            {% endif %}
+            {% include 'gift_list_table.html' %}
+        </div>
+    </div>
+
     {{ dobuttons() }}
     
     {% with messages = get_flashed_messages(with_categories=true) %}

@@ -248,7 +248,11 @@ def orientation():
     else:
         recent_tag = None
     
-    return render_template('orientation.html', orientation_list=orientation_list, page="orientation", ago=ago, meta=meta, recent_tag=recent_tag)
+    from authlibs.signup.gift import get_gift_memberships
+    gifts, gift_error = get_gift_memberships()
+    gift_unredeemed = sum(1 for g in gifts if not g['redeemed'])
+
+    return render_template('orientation.html', orientation_list=orientation_list, page="orientation", ago=ago, meta=meta, recent_tag=recent_tag, gifts=gifts, gift_error=gift_error, error_msg=gift_error, gift_total=len(gifts), gift_unredeemed=gift_unredeemed)
 
 @blueprint.route('/orientation', methods = ['POST'])
 @login_required
