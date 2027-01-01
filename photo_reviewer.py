@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.8"
+GUI_VERSION = "v1.9"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -2075,7 +2075,7 @@ RANK_PAGE = """<!DOCTYPE html>
       const lines = rows.map((c) => `${c.name}: ${c.count}`);
       lines.push(`---`);
       lines.push(`Total: ${total}`);
-      exportText.value = lines.join("\n");
+      exportText.value = lines.join("\\n");
     }
 
     const exportBtn = document.getElementById("exportBtn");
