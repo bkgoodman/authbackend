@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.5"
+GUI_VERSION = "v1.7"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -1782,8 +1782,9 @@ RANK_PAGE = """<!DOCTYPE html>
       <span>Rank by Category</span>
       <span style="font-size:11px;color:var(--muted);opacity:0.7;">__GUI_VERSION__</span>
     </div>
-    <div style="font-size:12.5px;color:var(--muted);">
-      Drag cards to reorder, or use <strong>⤒ Top</strong> / <strong>↑</strong> / <strong>↓</strong> / <strong>⤓ Bot</strong>. Changes save automatically.
+    <div style="display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--muted);">
+      <span>Drag cards to reorder, or use <strong>⤒ Top</strong> / <strong>↑</strong> / <strong>↓</strong> / <strong>⤓ Bot</strong>. Changes save automatically.</span>
+      <button type="button" id="exportBtn">Export Counts (Text)</button>
     </div>
   </header>
 
@@ -1800,6 +1801,23 @@ RANK_PAGE = """<!DOCTYPE html>
       <div class="rank-grid" id="rankGrid"></div>
     </section>
   </main>
+
+  <div id="exportModal" style="display:none; position:fixed; inset:0; z-index:50; background:rgba(0,0,0,0.7); align-items:center; justify-content:center; padding:20px;">
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:10px; width:min(560px, 100%); padding:16px; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong>Category Counts</strong>
+        <label style="font-size:12.5px; color:var(--muted); display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="exportIncludeZero" checked>
+          Include 0-count
+        </label>
+      </div>
+      <textarea id="exportText" readonly rows="16" style="width:100%; background:#0b0d10; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:10px; font-family:monospace; font-size:12.5px; resize:vertical;"></textarea>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" id="copyExportBtn">Copy</button>
+        <button type="button" id="closeExportBtn">Close</button>
+      </div>
+    </div>
+  </div>
 
   <script>
     const state = {
@@ -1918,6 +1936,21 @@ RANK_PAGE = """<!DOCTYPE html>
       }
     }
 
+    async function recategorizePhoto(photoId, newCat, idx) {
+      if (!newCat || newCat === state.selectedCategory) return;
+      const res = await fetch(`/api/photo/${photoId}/category`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: newCat }),
+      });
+      if (res.ok) {
+        state.photos.splice(idx, 1);
+        selectedCountEl.textContent = `(${state.photos.length} starred photos)`;
+        renderGrid();
+        loadCategoryCounts(false);
+      }
+    }
+
     function renderGrid() {
       rankGridEl.replaceChildren();
       if (!state.photos.length) {
@@ -2000,14 +2033,70 @@ RANK_PAGE = """<!DOCTYPE html>
         actions.appendChild(mkBtn("Unstar", "Reset stars to 0", () => unstarPhoto(item.id, idx), false, "danger"));
         actions.appendChild(mkBtn("✕ Cat", "Remove from this category", () => removeCategory(item.id, idx), false, "danger"));
 
+        const catSelect = document.createElement("select");
+        catSelect.title = "Move photo to another category";
+        catSelect.style.cssText = "width:100%; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:3px 6px; font-size:11.5px;";
+        for (const c of state.categories) {
+          const opt = document.createElement("option");
+          opt.value = c.name;
+          opt.textContent = c.name;
+          if (c.name === state.selectedCategory) opt.selected = true;
+          catSelect.appendChild(opt);
+        }
+        catSelect.addEventListener("change", () => recategorizePhoto(item.id, catSelect.value, idx));
+
         body.appendChild(nameEl);
         body.appendChild(actions);
+        body.appendChild(catSelect);
 
         card.appendChild(wrap);
         card.appendChild(body);
         rankGridEl.appendChild(card);
       });
     }
+
+    function buildExportText() {
+      const includeZero = exportIncludeZero.checked;
+      const rows = state.categories.filter((c) => includeZero || c.count > 0);
+      const total = rows.reduce((sum, c) => sum + c.count, 0);
+      const lines = rows.map((c) => `${c.name}: ${c.count}`);
+      lines.push(`---`);
+      lines.push(`Total: ${total}`);
+      exportText.value = lines.join("\n");
+    }
+
+    const exportBtn = document.getElementById("exportBtn");
+    const exportModal = document.getElementById("exportModal");
+    const exportText = document.getElementById("exportText");
+    const exportIncludeZero = document.getElementById("exportIncludeZero");
+    const copyExportBtn = document.getElementById("copyExportBtn");
+    const closeExportBtn = document.getElementById("closeExportBtn");
+
+    exportBtn.addEventListener("click", () => {
+      buildExportText();
+      exportModal.style.display = "flex";
+      exportText.focus();
+      exportText.select();
+    });
+    exportIncludeZero.addEventListener("change", () => {
+      buildExportText();
+      exportText.focus();
+      exportText.select();
+    });
+    copyExportBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(exportText.value);
+        copyExportBtn.textContent = "Copied!";
+        setTimeout(() => { copyExportBtn.textContent = "Copy"; }, 1200);
+      } catch (e) {
+        exportText.select();
+        document.execCommand("copy");
+      }
+    });
+    closeExportBtn.addEventListener("click", () => { exportModal.style.display = "none"; });
+    exportModal.addEventListener("click", (e) => {
+      if (e.target === exportModal) exportModal.style.display = "none";
+    });
 
     loadCategoryCounts(true);
   </script>
