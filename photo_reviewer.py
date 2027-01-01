@@ -36,6 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
+GUI_VERSION = "v1.4"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -321,6 +322,7 @@ HTML_PAGE = """<!DOCTYPE html>
   <header>
     <div class="brand">
       <span>Photo Reviewer</span>
+      <span class="stats" style="font-size:11px;opacity:0.7;">__GUI_VERSION__</span>
       <span class="pos-badge" id="positionText">Images —</span>
       <span class="stats" id="statsText">Loading...</span>
     </div>
@@ -1010,6 +1012,7 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     <div class="brand">
       <a href="/" style="text-decoration:none;"><button type="button">← Reviewer</button></a>
       <span>Categorize Starred</span>
+      <span style="font-size:11px;color:var(--muted);opacity:0.7;">__GUI_VERSION__</span>
       <span class="pos-badge" id="positionText">Photo —</span>
     </div>
     <div class="controls">
@@ -1774,19 +1777,21 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/" or path == "/index.html":
-            body = HTML_PAGE.encode("utf-8")
+            body = HTML_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
             return
 
         if path == "/categorize":
-            body = CATEGORIZE_PAGE.encode("utf-8")
+            body = CATEGORIZE_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
             return
