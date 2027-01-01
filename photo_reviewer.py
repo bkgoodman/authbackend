@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.9"
+GUI_VERSION = "v1.10"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -2118,6 +2118,339 @@ RANK_PAGE = """<!DOCTYPE html>
 """
 
 
+VIEWRANK_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>View Ranked Photos</title>
+  <style>
+    :root {
+      --bg: #111317;
+      --panel: #1a1e24;
+      --card: #20252d;
+      --card-hover: #282e38;
+      --text: #e8ecf1;
+      --muted: #98a2b3;
+      --accent: #f5b942;
+      --blue: #4c8dff;
+      --border: #2d3440;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 14px;
+      padding: 14px 18px;
+      height: calc(100vh - 58px);
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; height: auto; }
+    }
+    .sidebar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .cat-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text);
+      text-align: left;
+      font-size: 13px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .cat-row:hover { background: var(--card); }
+    .cat-row.active {
+      background: rgba(76, 141, 255, 0.16);
+      border-color: var(--blue);
+      font-weight: 600;
+    }
+    .cat-row.empty { color: var(--muted); opacity: 0.6; }
+    .count-badge {
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .cat-row.active .count-badge { color: #fff; border-color: var(--blue); }
+    .content {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .content-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .rank-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 12px;
+    }
+    .rank-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .thumb-wrap {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      background: #0b0d10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .thumb-wrap img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    .rank-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(17, 19, 23, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .star-badge {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: rgba(17, 19, 23, 0.9);
+      border: 1px solid var(--accent);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .card-body {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .card-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Photos by Category</span>
+      <span style="font-size:11px;color:var(--muted);opacity:0.7;">__GUI_VERSION__</span>
+    </div>
+  </header>
+
+  <main>
+    <aside class="sidebar" id="catList"></aside>
+    <section class="content">
+      <div class="content-header">
+        <div>
+          <strong id="selectedCatTitle">Select a category</strong>
+          <span id="selectedCatCount" style="color:var(--muted);font-size:13px;margin-left:8px;"></span>
+        </div>
+        <span id="statusText" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div class="rank-grid" id="rankGrid"></div>
+    </section>
+  </main>
+
+  <script>
+    const state = { categories: [], selectedCategory: null, photos: [] };
+    const catListEl = document.getElementById("catList");
+    const rankGridEl = document.getElementById("rankGrid");
+    const selectedTitleEl = document.getElementById("selectedCatTitle");
+    const selectedCountEl = document.getElementById("selectedCatCount");
+    const statusTextEl = document.getElementById("statusText");
+
+    async function loadCategoryCounts() {
+      try {
+        const res = await fetch("/api/category_counts");
+        if (!res.ok) {
+          statusTextEl.textContent = `Error loading categories (HTTP ${res.status})`;
+          return;
+        }
+        const data = await res.json();
+        state.categories = data.categories || [];
+        renderSidebar();
+        const firstNonEmpty = state.categories.find((c) => c.count > 0) || state.categories[0];
+        if (firstNonEmpty) selectCategory(firstNonEmpty.name);
+      } catch (err) {
+        statusTextEl.textContent = "Error loading categories: " + err.message;
+      }
+    }
+
+    function renderSidebar() {
+      catListEl.replaceChildren();
+      for (const c of state.categories) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cat-row" +
+          (state.selectedCategory === c.name ? " active" : "") +
+          (c.count === 0 ? " empty" : "");
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = c.name;
+
+        const badge = document.createElement("span");
+        badge.className = "count-badge";
+        badge.textContent = String(c.count);
+
+        btn.appendChild(nameSpan);
+        btn.appendChild(badge);
+        btn.addEventListener("click", () => selectCategory(c.name));
+        catListEl.appendChild(btn);
+      }
+    }
+
+    async function selectCategory(catName) {
+      state.selectedCategory = catName;
+      renderSidebar();
+      selectedTitleEl.textContent = catName;
+      statusTextEl.textContent = "Loading...";
+      const params = new URLSearchParams({ category: catName });
+      const res = await fetch("/api/category_photos?" + params.toString());
+      if (!res.ok) {
+        statusTextEl.textContent = `Error loading photos (HTTP ${res.status})`;
+        return;
+      }
+      const data = await res.json();
+      state.photos = data.items || [];
+      selectedCountEl.textContent = `(${state.photos.length} photos)`;
+      statusTextEl.textContent = "";
+      renderGrid();
+    }
+
+    function renderGrid() {
+      rankGridEl.replaceChildren();
+      if (!state.photos.length) {
+        const empty = document.createElement("div");
+        empty.style.color = "var(--muted)";
+        empty.style.padding = "24px";
+        empty.textContent = "No photos in this category yet.";
+        rankGridEl.appendChild(empty);
+        return;
+      }
+
+      state.photos.forEach((item, idx) => {
+        const card = document.createElement("div");
+        card.className = "rank-card";
+        card.title = item.folder_name ? `${item.folder_name}/${item.file_name}` : item.file_name;
+
+        const wrap = document.createElement("div");
+        wrap.className = "thumb-wrap";
+
+        const img = document.createElement("img");
+        img.src = item.thumb_url;
+        img.alt = item.file_name;
+
+        const rBadge = document.createElement("div");
+        rBadge.className = "rank-badge";
+        rBadge.textContent = `#${idx + 1}`;
+
+        const sBadge = document.createElement("div");
+        sBadge.className = "star-badge";
+        sBadge.textContent = `★ ${item.starred}`;
+
+        wrap.appendChild(img);
+        wrap.appendChild(rBadge);
+        wrap.appendChild(sBadge);
+
+        const body = document.createElement("div");
+        body.className = "card-body";
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "card-name";
+        nameEl.textContent = item.file_name;
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-meta";
+        metaEl.textContent = item.size_human + (item.resolution ? ` · ${item.resolution}` : "");
+
+        body.appendChild(nameEl);
+        body.appendChild(metaEl);
+
+        card.appendChild(wrap);
+        card.appendChild(body);
+        rankGridEl.appendChild(card);
+      });
+    }
+
+    loadCategoryCounts();
+  </script>
+</body>
+</html>
+"""
+
+
 def format_bytes(num_bytes: Optional[int]) -> str:
     if num_bytes is None:
         return "—"
@@ -2378,6 +2711,16 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
 
         if path == "/rank":
             body = RANK_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/viewrank":
+            body = VIEWRANK_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
