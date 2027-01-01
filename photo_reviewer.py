@@ -349,6 +349,10 @@ HTML_PAGE = """<!DOCTYPE html>
         <input type="number" id="gotoInput" min="1" placeholder="Go to #" title="Jump to image number">
         <button type="submit">Go</button>
       </form>
+      <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--muted); cursor:pointer;" title="Automatically advance to Next photo when clicking a category button">
+        <input type="checkbox" id="autoNextChk" checked>
+        Auto-next on click
+      </label>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
       <a href="/categorize" style="text-decoration:none;"><button type="button" title="Categorize starred photos">Categorize Starred →</button></a>
       <button id="restartBtn" title="Back to start of current filter">Restart</button>
@@ -914,6 +918,31 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       gap: 8px;
       align-items: center;
     }
+    .recent-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
+    }
+    .recent-label {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .recent-btn {
+      padding: 4px 9px;
+      font-size: 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .recent-btn.active {
+      background: var(--green-bg);
+      border-color: var(--green);
+      color: #fff;
+      font-weight: 600;
+    }
     .cat-tools input[type="text"] {
       flex: 1;
     }
@@ -999,6 +1028,10 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
         <input type="number" id="gotoInput" min="1" placeholder="Go to #">
         <button type="submit">Go</button>
       </form>
+      <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--muted); cursor:pointer;" title="Automatically advance to Next photo when clicking a category button">
+        <input type="checkbox" id="autoNextChk" checked>
+        Auto-next on click
+      </label>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
       <button id="restartBtn">Restart</button>
       <button id="prevBtn" disabled>← Prev</button>
@@ -1024,6 +1057,9 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     </section>
 
     <section class="cat-pane">
+      <div class="recent-bar" id="recentBar">
+        <span class="recent-label">Recent:</span>
+      </div>
       <div class="cat-tools">
         <input type="text" id="catSearch" placeholder="Type / to filter categories...">
         <span class="key-buffer" id="keyBuffer">Keys: __</span>
@@ -1049,6 +1085,8 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       hasMore: false,
       nextAfterId: null,
       categories: [],
+      recentCats: JSON.parse(localStorage.getItem("pr_recent_cats") || "[]"),
+      justAssigned: false,
       prefetched: null,
       prefetchInFlight: null,
       digitBuffer: "",
@@ -1069,7 +1107,19 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     const currentCatPill = document.getElementById("currentCatPill");
     const clearCatBtn = document.getElementById("clearCatBtn");
     const catSearch = document.getElementById("catSearch");
+    const recentBar = document.getElementById("recentBar");
     const keyBufferEl = document.getElementById("keyBuffer");
+    const autoNextChk = document.getElementById("autoNextChk");
+
+    try {
+      const savedAutoNext = localStorage.getItem("pr_auto_next");
+      if (savedAutoNext !== null) autoNextChk.checked = savedAutoNext === "1";
+    } catch (e) {}
+    autoNextChk.addEventListener("change", () => {
+      try {
+        localStorage.setItem("pr_auto_next", autoNextChk.checked ? "1" : "0");
+      } catch (e) {}
+    });
     const catGrid = document.getElementById("catGrid");
     const newCatForm = document.getElementById("newCatForm");
     const newCatInput = document.getElementById("newCatInput");
@@ -1158,9 +1208,44 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
 
         btn.appendChild(numSpan);
         btn.appendChild(nameSpan);
-        btn.addEventListener("click", () => assignCategory(cat.name));
+        btn.addEventListener("click", () => assignCategory(cat.name, autoNextChk.checked));
         catGrid.appendChild(btn);
       });
+    }
+
+    function renderRecent() {
+      const activeCat = state.currentItem ? state.currentItem.category : null;
+      recentBar.replaceChildren();
+      const label = document.createElement("span");
+      label.className = "recent-label";
+      label.textContent = "Recent:";
+      recentBar.appendChild(label);
+
+      if (!state.recentCats.length) {
+        const empty = document.createElement("span");
+        empty.className = "recent-label";
+        empty.textContent = "—";
+        recentBar.appendChild(empty);
+        return;
+      }
+
+      for (const name of state.recentCats) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "recent-btn" + (activeCat === name ? " active" : "");
+        btn.textContent = name;
+        btn.addEventListener("click", () => assignCategory(name, autoNextChk.checked));
+        recentBar.appendChild(btn);
+      }
+    }
+
+    function recordRecent(catName) {
+      if (!catName) return;
+      state.recentCats = [catName, ...state.recentCats.filter((c) => c !== catName)].slice(0, 6);
+      try {
+        localStorage.setItem("pr_recent_cats", JSON.stringify(state.recentCats));
+      } catch (e) {}
+      renderRecent();
     }
 
     function updateCategoryDisplay(catName) {
@@ -1173,11 +1258,14 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
         currentCatPill.classList.remove("assigned");
       }
       renderCategories();
+      renderRecent();
     }
 
-    async function assignCategory(catName) {
+    async function assignCategory(catName, advanceAfter = false) {
       if (!state.currentItem) return;
       const prev = state.currentItem.category;
+      state.justAssigned = Boolean(catName);
+      if (catName) recordRecent(catName);
       updateCategoryDisplay(catName);
       try {
         const res = await fetch(`/api/photo/${state.currentItem.id}/category`, {
@@ -1188,6 +1276,9 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
         if (!res.ok) throw new Error("Save failed");
         const out = await res.json();
         updateCategoryDisplay(out.category);
+        if (advanceAfter && state.hasMore) {
+          goNext();
+        }
       } catch (e) {
         updateCategoryDisplay(prev);
       }
@@ -1231,10 +1322,11 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
         prefetchBadge.classList.add("ready");
       }
 
-      catSearch.value = "";
+      state.justAssigned = false;
       state.digitBuffer = "";
       keyBufferEl.textContent = "Keys: __";
       catSearch.focus();
+      catSearch.select();
     }
 
     async function loadPhoto(afterId, persist = true) {
@@ -1329,6 +1421,7 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     }
 
     catSearch.addEventListener("input", () => {
+      state.justAssigned = false;
       if (!/^[0-9]*$/.test(catSearch.value)) {
         state.digitBuffer = "";
         keyBufferEl.textContent = "Keys: __";
@@ -1339,20 +1432,21 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       if (e.key === "Enter") {
         e.preventDefault();
         const q = catSearch.value.trim().toLowerCase();
-        if (!q) {
+        if (!q || state.justAssigned) {
           goNext();
           return;
         }
         const match = state.categories.find((c) => c.name.toLowerCase().includes(q));
         if (match) {
           assignCategory(match.name);
-          catSearch.value = "";
           state.digitBuffer = "";
           keyBufferEl.textContent = "Keys: __";
-          renderCategories();
+          catSearch.focus();
+          catSearch.select();
         }
       } else if (e.key === "Escape") {
         catSearch.value = "";
+        state.justAssigned = false;
         state.digitBuffer = "";
         keyBufferEl.textContent = "Keys: __";
         renderCategories();
@@ -1362,10 +1456,18 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       } else if (e.key === "ArrowLeft" && catSearch.value === "") {
         e.preventDefault();
         goPrev();
-      } else if (/^[0-9]$/.test(e.key) && /^[0-9]?$/.test(catSearch.value)) {
-        const completed = handleDigitKey(e.key);
-        if (completed) {
-          e.preventDefault();
+      } else if (/^[0-9]$/.test(e.key)) {
+        const allSelected =
+          catSearch.selectionStart === 0 &&
+          catSearch.selectionEnd === catSearch.value.length &&
+          catSearch.value.length > 0;
+        const effectiveVal = allSelected ? "" : catSearch.value;
+        if (/^[0-9]?$/.test(effectiveVal)) {
+          if (allSelected) catSearch.value = "";
+          const completed = handleDigitKey(e.key);
+          if (completed) {
+            e.preventDefault();
+          }
         }
       }
     });
