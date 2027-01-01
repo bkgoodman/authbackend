@@ -19,10 +19,12 @@ import html
 import json
 import mimetypes
 import os
+import random
 import sqlite3
 import sys
 import urllib.parse
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -32,6 +34,45 @@ DEFAULT_DB_PATH = "./makerspace_photos/photos.db"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
+COOKIE_NAME = "pr_state"
+CAT_COOKIE_NAME = "pr_cat_state"
+
+DEFAULT_CATEGORIES = [
+    "Automotive",
+    "Metal Fabrication",
+    "Welding",
+    "Plasma Cutting",
+    "Laser Lab",
+    "Woodworking",
+    "Machine Shop",
+    "Kitchen",
+    "Science and Biology Lab",
+    "Jewelry and Soft Metal Studio",
+    "Shopbot Wood CNC Router",
+    "Lapidary",
+    "Pottery Studio",
+    "Stained Glass Studio",
+    "Kilnformed Glass Studio",
+    "Kiln Room",
+    "Darkroom",
+    "Leatherwork",
+    "Art Room",
+    "Digital and Visual Arts",
+    "Conference Room",
+    "Textiles",
+    "Audio/Visual Studio",
+    "Classroom and Training Area",
+    "Ham Radio Shack",
+    "FIRST Robotics Area",
+    "Large Project Workspace",
+    "Painting, Powdercoating and Finishing Area",
+    "Electronics and Computing",
+    "3D Printing",
+    "MakeIt Fest",
+    "Community Events",
+    "Riverwalk",
+    "Blacksmithing",
+]
 
 
 HTML_PAGE = """<!DOCTYPE html>
@@ -309,6 +350,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <button type="submit">Go</button>
       </form>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
+      <a href="/categorize" style="text-decoration:none;"><button type="button" title="Categorize starred photos">Categorize Starred →</button></a>
       <button id="restartBtn" title="Back to start of current filter">Restart</button>
       <button id="prevBtn" disabled>← Prev</button>
       <button id="nextBtn" class="primary" disabled>Next →</button>
@@ -574,16 +616,14 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function saveState() {
-      fetch("/api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filter: state.filter,
-          page_size: state.pageSize,
-          after_id: state.currentAfterId,
-          history_stack: state.historyStack,
-        }),
-      }).catch(() => {});
+      const payload = {
+        filter: state.filter,
+        page_size: state.pageSize,
+        after_id: state.currentAfterId,
+        history_stack: state.historyStack.slice(-50),
+      };
+      const encoded = encodeURIComponent(JSON.stringify(payload));
+      document.cookie = `${"pr_state"}=${encoded}; Path=/; Max-Age=31536000; SameSite=Lax`;
     }
 
     async function loadPage(afterId, persist = true) {
@@ -698,6 +738,674 @@ HTML_PAGE = """<!DOCTYPE html>
 """
 
 
+CATEGORIZE_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Categorize Starred Photos</title>
+  <style>
+    :root {
+      --bg: #111317;
+      --panel: #1a1e24;
+      --card: #20252d;
+      --card-hover: #282e38;
+      --text: #e8ecf1;
+      --muted: #98a2b3;
+      --accent: #f5b942;
+      --green: #3fb950;
+      --green-bg: rgba(63, 185, 80, 0.16);
+      --blue: #4c8dff;
+      --border: #2d3440;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+    .pos-badge {
+      font-size: 13px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    select, button, input[type="number"], input[type="text"] {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    select, button { cursor: pointer; }
+    input[type="number"] { width: 80px; }
+    button:hover:not(:disabled) {
+      background: var(--card-hover);
+      border-color: #455063;
+    }
+    button:disabled { opacity: 0.45; cursor: default; }
+    button.primary {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+      font-weight: 600;
+      padding: 7px 16px;
+    }
+    .goto-wrap { display: inline-flex; align-items: center; gap: 4px; }
+    .prefetch-badge {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border);
+    }
+    .prefetch-badge.ready {
+      color: #7ee787;
+      border-color: rgba(126, 231, 135, 0.35);
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(320px, 1fr) 520px;
+      gap: 16px;
+      padding: 14px 18px;
+      height: calc(100vh - 58px);
+    }
+    @media (max-width: 1000px) {
+      main { grid-template-columns: 1fr; height: auto; }
+    }
+    .preview-pane {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 0;
+    }
+    .img-box {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0b0d10;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .img-box img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    .photo-info {
+      width: 100%;
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .photo-meta {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .cat-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+    }
+    .cat-pill.assigned {
+      color: #7ee787;
+      border-color: var(--green);
+      background: var(--green-bg);
+    }
+    .cat-pane {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+    .cat-tools {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .cat-tools input[type="text"] {
+      flex: 1;
+    }
+    .key-buffer {
+      font-family: monospace;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      min-width: 78px;
+      text-align: center;
+    }
+    .cat-grid {
+      flex: 1;
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      align-content: start;
+      padding-right: 4px;
+    }
+    .cat-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12.5px;
+      line-height: 1.25;
+    }
+    .cat-btn:hover {
+      background: var(--card-hover);
+      border-color: #4b5568;
+    }
+    .cat-btn.active {
+      background: var(--green-bg);
+      border-color: var(--green);
+      color: #fff;
+      font-weight: 600;
+    }
+    .cat-num {
+      font-family: monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      background: rgba(0,0,0,0.3);
+      padding: 2px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .new-cat-form {
+      display: flex;
+      gap: 6px;
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+    .new-cat-form input { flex: 1; }
+    .hint {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a href="/" style="text-decoration:none;"><button type="button">← Reviewer</button></a>
+      <span>Categorize Starred</span>
+      <span class="pos-badge" id="positionText">Photo —</span>
+    </div>
+    <div class="controls">
+      <select id="filterSelect">
+        <option value="starred" selected>All Starred</option>
+        <option value="starred_uncat">Uncategorized Starred</option>
+      </select>
+      <form class="goto-wrap" id="gotoForm">
+        <input type="number" id="gotoInput" min="1" placeholder="Go to #">
+        <button type="submit">Go</button>
+      </form>
+      <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
+      <button id="restartBtn">Restart</button>
+      <button id="prevBtn" disabled>← Prev</button>
+      <button id="nextBtn" class="primary" disabled>Next →</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="preview-pane">
+      <div class="img-box" id="imgBox">
+        <span style="color:var(--muted);">Loading...</span>
+      </div>
+      <div class="photo-info">
+        <div>
+          <div id="photoTitle" style="font-weight:600;">—</div>
+          <div id="photoMeta" class="photo-meta">—</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="cat-pill" id="currentCatPill">Uncategorized</span>
+          <button type="button" id="clearCatBtn" title="Clear category (Backspace)">Clear</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="cat-pane">
+      <div class="cat-tools">
+        <input type="text" id="catSearch" placeholder="Type / to filter categories...">
+        <span class="key-buffer" id="keyBuffer">Keys: __</span>
+      </div>
+      <div class="cat-grid" id="catGrid"></div>
+      <form class="new-cat-form" id="newCatForm">
+        <input type="text" id="newCatInput" placeholder="New category name...">
+        <button type="submit">+ Add &amp; Assign</button>
+      </form>
+      <div class="hint">
+        Type <strong>2 digits</strong> (e.g. <code>06</code>) or click a category to assign.
+        Press <strong>Enter</strong> or <strong>→</strong> for Next. Press <strong>/</strong> to search categories.
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      filter: "starred",
+      historyStack: [0],
+      currentAfterId: 0,
+      currentItem: null,
+      hasMore: false,
+      nextAfterId: null,
+      categories: [],
+      prefetched: null,
+      prefetchInFlight: null,
+      digitBuffer: "",
+      digitTimer: null,
+    };
+
+    const positionEl = document.getElementById("positionText");
+    const filterSelect = document.getElementById("filterSelect");
+    const gotoForm = document.getElementById("gotoForm");
+    const gotoInput = document.getElementById("gotoInput");
+    const prefetchBadge = document.getElementById("prefetchBadge");
+    const restartBtn = document.getElementById("restartBtn");
+    const prevBtn = document.getElementById("prevBtn");
+    const nextBtn = document.getElementById("nextBtn");
+    const imgBox = document.getElementById("imgBox");
+    const photoTitle = document.getElementById("photoTitle");
+    const photoMeta = document.getElementById("photoMeta");
+    const currentCatPill = document.getElementById("currentCatPill");
+    const clearCatBtn = document.getElementById("clearCatBtn");
+    const catSearch = document.getElementById("catSearch");
+    const keyBufferEl = document.getElementById("keyBuffer");
+    const catGrid = document.getElementById("catGrid");
+    const newCatForm = document.getElementById("newCatForm");
+    const newCatInput = document.getElementById("newCatInput");
+
+    function saveCatCookie() {
+      const payload = {
+        filter: state.filter,
+        after_id: state.currentAfterId,
+        history_stack: state.historyStack.slice(-50),
+      };
+      document.cookie = `pr_cat_state=${encodeURIComponent(JSON.stringify(payload))}; Path=/; Max-Age=31536000; SameSite=Lax`;
+    }
+
+    function buildQuery(afterId, index = null) {
+      const params = new URLSearchParams({ filter: state.filter, limit: "1" });
+      if (index !== null && index >= 1) {
+        params.set("index", String(index));
+      } else {
+        params.set("after_id", String(afterId));
+      }
+      return "/api/photos?" + params.toString();
+    }
+
+    async function fetchSingle(afterId, index = null) {
+      const res = await fetch(buildQuery(afterId, index));
+      if (!res.ok) throw new Error("Fetch failed");
+      return await res.json();
+    }
+
+    function startPrefetch(nextAfterId) {
+      if (!nextAfterId) {
+        state.prefetched = null;
+        prefetchBadge.textContent = "Prefetch: end";
+        prefetchBadge.classList.add("ready");
+        return;
+      }
+      const token = Symbol("cat_prefetch");
+      state.prefetchInFlight = token;
+      const targetFilter = state.filter;
+      prefetchBadge.textContent = "Prefetching...";
+      prefetchBadge.classList.remove("ready");
+
+      fetchSingle(nextAfterId).then((data) => {
+        if (state.prefetchInFlight !== token) return;
+        const entry = { afterId: nextAfterId, filter: targetFilter, data, ready: false };
+        state.prefetched = entry;
+        if (data.items && data.items[0]) {
+          const img = new Image();
+          const done = () => {
+            if (state.prefetched !== entry) return;
+            entry.ready = true;
+            prefetchBadge.textContent = "Next ready";
+            prefetchBadge.classList.add("ready");
+          };
+          img.onload = () => (img.decode ? img.decode().catch(() => {}).finally(done) : done());
+          img.onerror = done;
+          img.src = data.items[0].thumb_url;
+        } else {
+          entry.ready = true;
+          prefetchBadge.textContent = "Prefetch: end";
+          prefetchBadge.classList.add("ready");
+        }
+      }).catch(() => {
+        if (state.prefetchInFlight === token) prefetchBadge.textContent = "Prefetch: err";
+      });
+    }
+
+    function renderCategories() {
+      const q = catSearch.value.trim().toLowerCase();
+      const activeCat = state.currentItem ? state.currentItem.category : null;
+      catGrid.replaceChildren();
+
+      state.categories.forEach((cat, idx) => {
+        if (q && !cat.name.toLowerCase().includes(q)) return;
+        const num = String(idx + 1).padStart(2, "0");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cat-btn" + (activeCat === cat.name ? " active" : "");
+
+        const numSpan = document.createElement("span");
+        numSpan.className = "cat-num";
+        numSpan.textContent = num;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = cat.name;
+
+        btn.appendChild(numSpan);
+        btn.appendChild(nameSpan);
+        btn.addEventListener("click", () => assignCategory(cat.name));
+        catGrid.appendChild(btn);
+      });
+    }
+
+    function updateCategoryDisplay(catName) {
+      if (state.currentItem) state.currentItem.category = catName;
+      if (catName) {
+        currentCatPill.textContent = catName;
+        currentCatPill.classList.add("assigned");
+      } else {
+        currentCatPill.textContent = "Uncategorized";
+        currentCatPill.classList.remove("assigned");
+      }
+      renderCategories();
+    }
+
+    async function assignCategory(catName) {
+      if (!state.currentItem) return;
+      const prev = state.currentItem.category;
+      updateCategoryDisplay(catName);
+      try {
+        const res = await fetch(`/api/photo/${state.currentItem.id}/category`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ category: catName }),
+        });
+        if (!res.ok) throw new Error("Save failed");
+        const out = await res.json();
+        updateCategoryDisplay(out.category);
+      } catch (e) {
+        updateCategoryDisplay(prev);
+      }
+    }
+
+    function renderPhoto(data) {
+      state.hasMore = Boolean(data.has_more);
+      state.nextAfterId = data.next_after_id;
+      prevBtn.disabled = state.historyStack.length <= 1;
+      nextBtn.disabled = !state.hasMore;
+
+      if (!data.items || data.items.length === 0) {
+        state.currentItem = null;
+        positionEl.textContent = `Photo 0 of ${data.total_matching || 0}`;
+        imgBox.innerHTML = '<span style="color:var(--muted);">No starred photos match this filter.</span>';
+        photoTitle.textContent = "—";
+        photoMeta.textContent = "—";
+        updateCategoryDisplay(null);
+        state.prefetched = null;
+        return;
+      }
+
+      const item = data.items[0];
+      state.currentItem = item;
+      positionEl.textContent = `Photo ${data.start_index} of ${data.total_matching}`;
+
+      const img = document.createElement("img");
+      img.src = item.thumb_url;
+      img.alt = item.file_name;
+      imgBox.replaceChildren(img);
+
+      photoTitle.textContent = item.folder_name ? `${item.folder_name}/${item.file_name}` : item.file_name;
+      photoMeta.textContent = `★ ${item.starred} · ${item.size_human}` + (item.resolution ? ` · ${item.resolution}` : "");
+      updateCategoryDisplay(item.category || null);
+
+      if (data.has_more && data.next_after_id) {
+        startPrefetch(data.next_after_id);
+      } else {
+        state.prefetched = null;
+        prefetchBadge.textContent = "Prefetch: end";
+        prefetchBadge.classList.add("ready");
+      }
+    }
+
+    async function loadPhoto(afterId, persist = true) {
+      if (persist) saveCatCookie();
+      const p = state.prefetched;
+      if (p && p.afterId === afterId && p.filter === state.filter) {
+        const cached = p.data;
+        state.prefetched = null;
+        renderPhoto(cached);
+        return;
+      }
+      state.prefetched = null;
+      const data = await fetchSingle(afterId);
+      renderPhoto(data);
+    }
+
+    function goNext() {
+      if (!state.hasMore || !state.nextAfterId) return;
+      state.historyStack.push(state.nextAfterId);
+      state.currentAfterId = state.nextAfterId;
+      loadPhoto(state.nextAfterId, true);
+    }
+
+    function goPrev() {
+      if (state.historyStack.length <= 1) return;
+      state.historyStack.pop();
+      const prevId = state.historyStack[state.historyStack.length - 1];
+      state.currentAfterId = prevId;
+      loadPhoto(prevId, true);
+    }
+
+    function restart() {
+      state.historyStack = [0];
+      state.currentAfterId = 0;
+      state.prefetched = null;
+      loadPhoto(0, true);
+    }
+
+    gotoForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const idx = Number(gotoInput.value);
+      if (!Number.isFinite(idx) || idx < 1) return;
+      state.prefetched = null;
+      const data = await fetchSingle(0, Math.floor(idx));
+      const newAfterId = data.current_after_id || 0;
+      state.currentAfterId = newAfterId;
+      state.historyStack = newAfterId > 0 ? [0, newAfterId] : [0];
+      saveCatCookie();
+      renderPhoto(data);
+    });
+
+    newCatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = newCatInput.value.trim();
+      if (!name) return;
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (res.ok) {
+        const out = await res.json();
+        state.categories = out.categories;
+        newCatInput.value = "";
+        await assignCategory(out.name);
+      }
+    });
+
+    catSearch.addEventListener("input", renderCategories);
+    catSearch.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const q = catSearch.value.trim().toLowerCase();
+        const match = state.categories.find((c) => !q || c.name.toLowerCase().includes(q));
+        if (match) {
+          assignCategory(match.name);
+          catSearch.value = "";
+          catSearch.blur();
+          renderCategories();
+        }
+      } else if (e.key === "Escape") {
+        catSearch.value = "";
+        catSearch.blur();
+        renderCategories();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") {
+        return;
+      }
+      if (e.key === "/") {
+        e.preventDefault();
+        catSearch.focus();
+        return;
+      }
+      if (e.key === "Enter" || e.key === "ArrowRight") {
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goPrev();
+        return;
+      }
+      if (e.key === "Backspace" || e.key === "Delete") {
+        e.preventDefault();
+        assignCategory(null);
+        return;
+      }
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        if (state.digitTimer) clearTimeout(state.digitTimer);
+        state.digitBuffer += e.key;
+        keyBufferEl.textContent = `Keys: ${state.digitBuffer.padEnd(2, "_")}`;
+        if (state.digitBuffer.length >= 2) {
+          const num = parseInt(state.digitBuffer.slice(0, 2), 10);
+          state.digitBuffer = "";
+          setTimeout(() => { keyBufferEl.textContent = "Keys: __"; }, 350);
+          if (num === 0) {
+            assignCategory(null);
+          } else if (num >= 1 && num <= state.categories.length) {
+            assignCategory(state.categories[num - 1].name);
+          }
+        } else {
+          state.digitTimer = setTimeout(() => {
+            state.digitBuffer = "";
+            keyBufferEl.textContent = "Keys: __";
+          }, 1200);
+        }
+      }
+    });
+
+    nextBtn.addEventListener("click", goNext);
+    prevBtn.addEventListener("click", goPrev);
+    restartBtn.addEventListener("click", restart);
+    clearCatBtn.addEventListener("click", () => assignCategory(null));
+    filterSelect.addEventListener("change", () => {
+      state.filter = filterSelect.value;
+      restart();
+    });
+
+    async function init() {
+      const [catRes, stateRes] = await Promise.all([
+        fetch("/api/categories"),
+        fetch("/api/cat_state"),
+      ]);
+      if (catRes.ok) {
+        const catData = await catRes.json();
+        state.categories = catData.categories || [];
+      }
+      if (stateRes.ok) {
+        const saved = await stateRes.json();
+        if (saved.filter) {
+          state.filter = saved.filter;
+          filterSelect.value = saved.filter;
+        }
+        if (Array.isArray(saved.history_stack) && saved.history_stack.length > 0) {
+          state.historyStack = saved.history_stack.map(Number);
+        }
+        if (typeof saved.after_id === "number") {
+          state.currentAfterId = saved.after_id;
+        }
+      }
+      renderCategories();
+      loadPhoto(state.currentAfterId, false);
+    }
+
+    init();
+  </script>
+</body>
+</html>
+"""
+
+
 def format_bytes(num_bytes: Optional[int]) -> str:
     if num_bytes is None:
         return "—"
@@ -716,7 +1424,27 @@ def open_db(db_path: Path) -> sqlite3.Connection:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)"
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE
+        )
+        """
+    )
+    cnt = conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"]
+    if cnt == 0:
+        conn.executemany(
+            "INSERT OR IGNORE INTO categories (name) VALUES (?)",
+            [(c,) for c in DEFAULT_CATEGORIES],
+        )
+        conn.commit()
     return conn
+
+
+def list_categories(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    rows = conn.execute("SELECT id, name FROM categories ORDER BY id ASC").fetchall()
+    return [{"id": r["id"], "name": r["name"]} for r in rows]
 
 
 def get_reviewer_state(conn: sqlite3.Connection) -> Dict[str, Any]:
@@ -788,6 +1516,8 @@ def query_photos(
         base_clauses.append("starred = 0")
     elif filter_mode == "starred":
         base_clauses.append("starred >= 1")
+    elif filter_mode == "starred_uncat":
+        base_clauses.append("starred >= 1 AND (category IS NULL OR category = '')")
     elif filter_mode == "two_plus":
         base_clauses.append("starred >= 2")
     elif filter_mode == "rejected":
@@ -819,7 +1549,7 @@ def query_photos(
 
     rows = conn.execute(
         f"""
-        SELECT id, folder_name, file_name, file_size, resolution, starred
+        SELECT id, folder_name, file_name, file_size, resolution, starred, category
         FROM photos
         WHERE {base_where} AND id > ?
         ORDER BY id ASC
@@ -839,6 +1569,7 @@ def query_photos(
             "size_human": format_bytes(r["file_size"]),
             "resolution": r["resolution"],
             "starred": r["starred"],
+            "category": r["category"],
             "thumb_url": f"/thumb/{r['id']}",
         }
         for r in page_rows
@@ -867,14 +1598,43 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
         # Keep console output quiet for rapid image requests
         pass
 
-    def send_json(self, status: int, payload: Dict[str, Any]) -> None:
+    def send_json(self, status: int, payload: Dict[str, Any], extra_headers: Optional[List[Tuple[str, str]]] = None) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def read_cookie_state(self, cookie_name: str = COOKIE_NAME, default_filter: str = "zero") -> Optional[Dict[str, Any]]:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return None
+        c = SimpleCookie()
+        try:
+            c.load(raw_cookie)
+            if cookie_name not in c:
+                return None
+            decoded = urllib.parse.unquote(c[cookie_name].value)
+            obj = json.loads(decoded)
+            if isinstance(obj, dict):
+                return {
+                    "filter": str(obj.get("filter", default_filter)),
+                    "page_size": max(1, min(100, int(obj.get("page_size", DEFAULT_PAGE_SIZE)))),
+                    "after_id": max(0, int(obj.get("after_id", 0))),
+                    "history_stack": [max(0, int(x)) for x in obj.get("history_stack", [0])][-50:] or [0],
+                }
+        except Exception:
+            return None
+        return None
+
+    def make_set_cookie_header(self, state_obj: Dict[str, Any]) -> Tuple[str, str]:
+        encoded = urllib.parse.quote(json.dumps(state_obj, separators=(",", ":")))
+        return ("Set-Cookie", f"{COOKIE_NAME}={encoded}; Path=/; Max-Age=31536000; SameSite=Lax")
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -889,13 +1649,59 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
-        if path == "/api/state":
+        if path == "/categorize":
+            body = CATEGORIZE_PAGE.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/api/categories":
             conn = open_db(self.db_path)
             try:
-                data = get_reviewer_state(conn)
+                cats = list_categories(conn)
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, data)
+            self.send_json(HTTPStatus.OK, {"categories": cats})
+            return
+
+        if path == "/api/cat_state":
+            cookie_state = self.read_cookie_state(CAT_COOKIE_NAME, default_filter="starred")
+            if cookie_state is not None:
+                self.send_json(HTTPStatus.OK, cookie_state)
+                return
+            self.send_json(HTTPStatus.OK, {"filter": "starred", "after_id": 0, "history_stack": [0]})
+            return
+
+        if path == "/api/state":
+            cookie_state = self.read_cookie_state()
+            if cookie_state is not None:
+                self.send_json(HTTPStatus.OK, cookie_state)
+                return
+
+            # New visitor (no cookie): assign a random starting position
+            conn = open_db(self.db_path)
+            try:
+                total_zero = conn.execute(
+                    "SELECT COUNT(*) AS c FROM photos WHERE is_image = 1 AND status = 'done' AND starred = 0"
+                ).fetchone()["c"]
+                after_id = 0
+                if total_zero > 1:
+                    rand_idx = random.randint(1, total_zero)
+                    page_info = query_photos(conn, "zero", 0, DEFAULT_PAGE_SIZE, index=rand_idx)
+                    after_id = page_info["current_after_id"]
+            finally:
+                conn.close()
+
+            new_state = {
+                "filter": "zero",
+                "page_size": DEFAULT_PAGE_SIZE,
+                "after_id": after_id,
+                "history_stack": [0, after_id] if after_id > 0 else [0],
+            }
+            self.send_json(HTTPStatus.OK, new_state, extra_headers=[self.make_set_cookie_header(new_state)])
             return
 
         if path == "/api/photos":
@@ -981,6 +1787,56 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self.send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        # POST /api/categories
+        if parts == ["api", "categories"]:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                name = str(payload.get("name", "")).strip()
+            except Exception:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+                return
+            if not name:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Category name required"})
+                return
+            conn = open_db(self.db_path)
+            try:
+                conn.execute("INSERT OR IGNORE INTO categories (name) VALUES (?)", (name,))
+                conn.commit()
+                cats = list_categories(conn)
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"name": name, "categories": cats})
+            return
+
+        # POST /api/photo/<id>/category
+        if len(parts) == 4 and parts[0] == "api" and parts[1] == "photo" and parts[3] == "category" and parts[2].isdigit():
+            photo_id = int(parts[2])
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                cat = payload.get("category")
+                cat_val = str(cat).strip() if cat is not None and str(cat).strip() else None
+            except Exception:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+                return
+            conn = open_db(self.db_path)
+            try:
+                cur = conn.execute(
+                    "UPDATE photos SET category = ? WHERE id = ?",
+                    (cat_val, photo_id),
+                )
+                if cur.rowcount == 0:
+                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                    return
+                conn.commit()
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"id": photo_id, "category": cat_val})
             return
 
         # POST /api/photo/<id>/star
