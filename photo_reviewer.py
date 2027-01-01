@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.10"
+GUI_VERSION = "v1.11"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -2552,12 +2552,27 @@ def query_stats(conn: sqlite3.Connection) -> Dict[str, int]:
     }
 
 
+def render_html(template: str, base_path: str = "") -> bytes:
+    cookie_path = base_path or "/"
+    out = template.replace("__GUI_VERSION__", GUI_VERSION)
+    if base_path:
+        out = (
+            out.replace('href="/', f'href="{base_path}/')
+            .replace('fetch("/api/', f'fetch("{base_path}/api/')
+            .replace('fetch(`/api/', f'fetch(`{base_path}/api/')
+            .replace('"/api/photos?"', f'"{base_path}/api/photos?"')
+            .replace("Path=/;", f"Path={cookie_path};")
+        )
+    return out.encode("utf-8")
+
+
 def query_photos(
     conn: sqlite3.Connection,
     filter_mode: str,
     after_id: int,
     limit: int,
     index: Optional[int] = None,
+    base_path: str = "",
 ) -> Dict[str, Any]:
     base_clauses = ["is_image = 1", "status = 'done'"]
 
@@ -2619,7 +2634,7 @@ def query_photos(
             "resolution": r["resolution"],
             "starred": r["starred"],
             "category": r["category"],
-            "thumb_url": f"/thumb/{r['id']}",
+            "thumb_url": f"{base_path}/thumb/{r['id']}",
         }
         for r in page_rows
     ]
@@ -2639,98 +2654,83 @@ def query_photos(
     }
 
 
-class PhotoReviewerHandler(BaseHTTPRequestHandler):
-    db_path: Path
-    thumb_root: Optional[Path]
-
-    def log_message(self, format: str, *args: Any) -> None:
-        # Keep console output quiet for rapid image requests
-        pass
-
-    def send_json(self, status: int, payload: Dict[str, Any], extra_headers: Optional[List[Tuple[str, str]]] = None) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        if extra_headers:
-            for k, v in extra_headers:
-                self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def read_cookie_state(self, cookie_name: str = COOKIE_NAME, default_filter: str = "zero") -> Optional[Dict[str, Any]]:
-        raw_cookie = self.headers.get("Cookie", "")
-        if not raw_cookie:
-            return None
-        c = SimpleCookie()
-        try:
-            c.load(raw_cookie)
-            if cookie_name not in c:
-                return None
-            decoded = urllib.parse.unquote(c[cookie_name].value)
-            obj = json.loads(decoded)
-            if isinstance(obj, dict):
-                return {
-                    "filter": str(obj.get("filter", default_filter)),
-                    "page_size": max(1, min(100, int(obj.get("page_size", DEFAULT_PAGE_SIZE)))),
-                    "after_id": max(0, int(obj.get("after_id", 0))),
-                    "history_stack": [max(0, int(x)) for x in obj.get("history_stack", [0])][-50:] or [0],
-                }
-        except Exception:
-            return None
+def read_cookie_state(raw_cookie: str, cookie_name: str = COOKIE_NAME, default_filter: str = "zero") -> Optional[Dict[str, Any]]:
+    if not raw_cookie:
         return None
+    c = SimpleCookie()
+    try:
+        c.load(raw_cookie)
+        if cookie_name not in c:
+            return None
+        decoded = urllib.parse.unquote(c[cookie_name].value)
+        obj = json.loads(decoded)
+        if isinstance(obj, dict):
+            return {
+                "filter": str(obj.get("filter", default_filter)),
+                "page_size": max(1, min(100, int(obj.get("page_size", DEFAULT_PAGE_SIZE)))),
+                "after_id": max(0, int(obj.get("after_id", 0))),
+                "history_stack": [max(0, int(x)) for x in obj.get("history_stack", [0])][-50:] or [0],
+            }
+    except Exception:
+        return None
+    return None
 
-    def make_set_cookie_header(self, state_obj: Dict[str, Any]) -> Tuple[str, str]:
-        encoded = urllib.parse.quote(json.dumps(state_obj, separators=(",", ":")))
-        return ("Set-Cookie", f"{COOKIE_NAME}={encoded}; Path=/; Max-Age=31536000; SameSite=Lax")
 
-    def do_GET(self) -> None:
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+def make_set_cookie_header(state_obj: Dict[str, Any], base_path: str = "") -> Tuple[str, str]:
+    encoded = urllib.parse.quote(json.dumps(state_obj, separators=(",", ":")))
+    cookie_path = base_path or "/"
+    return ("Set-Cookie", f"{COOKIE_NAME}={encoded}; Path={cookie_path}; Max-Age=31536000; SameSite=Lax")
 
+
+def json_response(status: int, payload: Dict[str, Any], extra_headers: Optional[List[Tuple[str, str]]] = None) -> Tuple[int, List[Tuple[str, str]], bytes]:
+    body = json.dumps(payload).encode("utf-8")
+    headers = [
+        ("Content-Type", "application/json; charset=utf-8"),
+        ("Content-Length", str(len(body))),
+        ("Cache-Control", "no-store"),
+    ]
+    if extra_headers:
+        headers.extend(extra_headers)
+    return status, headers, body
+
+
+def text_error(status: int, message: str) -> Tuple[int, List[Tuple[str, str]], bytes]:
+    body = message.encode("utf-8")
+    return status, [("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(body)))], body
+
+
+def dispatch_request(
+    method: str,
+    path: str,
+    query: str,
+    raw_cookie: str,
+    body_bytes: bytes,
+    db_path: Path,
+    thumb_root: Optional[Path],
+    base_path: str = "",
+) -> Tuple[int, List[Tuple[str, str]], bytes]:
+    if not path:
+        path = "/"
+
+    if method == "GET":
         if path == "/" or path == "/index.html":
-            body = HTML_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            body = render_html(HTML_PAGE, base_path)
+            return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")], body
 
         if path == "/categorize":
-            body = CATEGORIZE_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            body = render_html(CATEGORIZE_PAGE, base_path)
+            return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")], body
 
         if path == "/rank":
-            body = RANK_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            body = render_html(RANK_PAGE, base_path)
+            return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")], body
 
         if path == "/viewrank":
-            body = VIEWRANK_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            body = render_html(VIEWRANK_PAGE, base_path)
+            return HTTPStatus.OK, [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")], body
 
         if path == "/api/category_counts":
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 cats = list_categories(conn)
                 rows = conn.execute(
@@ -2745,13 +2745,12 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 result = [{"id": c["id"], "name": c["name"], "count": counts.get(c["name"], 0)} for c in cats]
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"categories": result})
-            return
+            return json_response(HTTPStatus.OK, {"categories": result})
 
         if path == "/api/category_photos":
-            qs = urllib.parse.parse_qs(parsed.query)
+            qs = urllib.parse.parse_qs(query)
             cat_name = qs.get("category", [""])[0].strip()
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 rows = conn.execute(
                     """
@@ -2772,40 +2771,34 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                         "starred": r["starred"],
                         "category": r["category"],
                         "rank_order": r["rank_order"],
-                        "thumb_url": f"/thumb/{r['id']}",
+                        "thumb_url": f"{base_path}/thumb/{r['id']}",
                     }
                     for r in rows
                 ]
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"items": items})
-            return
+            return json_response(HTTPStatus.OK, {"items": items})
 
         if path == "/api/categories":
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 cats = list_categories(conn)
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"categories": cats})
-            return
+            return json_response(HTTPStatus.OK, {"categories": cats})
 
         if path == "/api/cat_state":
-            cookie_state = self.read_cookie_state(CAT_COOKIE_NAME, default_filter="starred")
+            cookie_state = read_cookie_state(raw_cookie, CAT_COOKIE_NAME, default_filter="starred")
             if cookie_state is not None:
-                self.send_json(HTTPStatus.OK, cookie_state)
-                return
-            self.send_json(HTTPStatus.OK, {"filter": "starred", "after_id": 0, "history_stack": [0]})
-            return
+                return json_response(HTTPStatus.OK, cookie_state)
+            return json_response(HTTPStatus.OK, {"filter": "starred", "after_id": 0, "history_stack": [0]})
 
         if path == "/api/state":
-            cookie_state = self.read_cookie_state()
+            cookie_state = read_cookie_state(raw_cookie)
             if cookie_state is not None:
-                self.send_json(HTTPStatus.OK, cookie_state)
-                return
+                return json_response(HTTPStatus.OK, cookie_state)
 
-            # New visitor (no cookie): assign a random starting position
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 total_zero = conn.execute(
                     "SELECT COUNT(*) AS c FROM photos WHERE is_image = 1 AND status = 'done' AND starred = 0"
@@ -2813,7 +2806,7 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 after_id = 0
                 if total_zero > 1:
                     rand_idx = random.randint(1, total_zero)
-                    page_info = query_photos(conn, "zero", 0, DEFAULT_PAGE_SIZE, index=rand_idx)
+                    page_info = query_photos(conn, "zero", 0, DEFAULT_PAGE_SIZE, index=rand_idx, base_path=base_path)
                     after_id = page_info["current_after_id"]
             finally:
                 conn.close()
@@ -2824,11 +2817,10 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 "after_id": after_id,
                 "history_stack": [0, after_id] if after_id > 0 else [0],
             }
-            self.send_json(HTTPStatus.OK, new_state, extra_headers=[self.make_set_cookie_header(new_state)])
-            return
+            return json_response(HTTPStatus.OK, new_state, extra_headers=[make_set_cookie_header(new_state, base_path)])
 
         if path == "/api/photos":
-            qs = urllib.parse.parse_qs(parsed.query)
+            qs = urllib.parse.parse_qs(query)
             filter_mode = qs.get("filter", ["zero"])[0]
             try:
                 after_id = max(0, int(qs.get("after_id", ["0"])[0]))
@@ -2836,25 +2828,22 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 index_raw = qs.get("index", [None])[0]
                 index = max(1, int(index_raw)) if index_raw is not None else None
             except ValueError:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid query parameter"})
-                return
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid query parameter"})
 
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
-                data = query_photos(conn, filter_mode, after_id, limit, index=index)
+                data = query_photos(conn, filter_mode, after_id, limit, index=index, base_path=base_path)
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, data)
-            return
+            return json_response(HTTPStatus.OK, data)
 
         if path.startswith("/thumb/"):
             id_str = path[len("/thumb/"):].strip("/")
             if not id_str.isdigit():
-                self.send_error(HTTPStatus.BAD_REQUEST, "Invalid photo ID")
-                return
+                return text_error(HTTPStatus.BAD_REQUEST, "Invalid photo ID")
             photo_id = int(id_str)
 
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 row = conn.execute(
                     "SELECT thumb_path FROM photos WHERE id = ?",
@@ -2864,40 +2853,33 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 conn.close()
 
             if not row or not row["thumb_path"]:
-                self.send_error(HTTPStatus.NOT_FOUND, "Thumbnail not found")
-                return
+                return text_error(HTTPStatus.NOT_FOUND, "Thumbnail not found")
 
             thumb_path = Path(row["thumb_path"]).resolve()
-            if self.thumb_root is not None:
+            if thumb_root is not None:
                 try:
-                    thumb_path.relative_to(self.thumb_root.resolve())
+                    thumb_path.relative_to(thumb_root.resolve())
                 except ValueError:
-                    self.send_error(HTTPStatus.FORBIDDEN, "Invalid thumbnail path")
-                    return
+                    return text_error(HTTPStatus.FORBIDDEN, "Invalid thumbnail path")
 
             if not thumb_path.is_file():
-                self.send_error(HTTPStatus.NOT_FOUND, "Thumbnail file missing on disk")
-                return
+                return text_error(HTTPStatus.NOT_FOUND, "Thumbnail file missing on disk")
 
             ctype, _ = mimetypes.guess_type(str(thumb_path))
             data = thumb_path.read_bytes()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", ctype or "image/jpeg")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return HTTPStatus.OK, [
+                ("Content-Type", ctype or "image/jpeg"),
+                ("Content-Length", str(len(data))),
+                ("Cache-Control", "public, max-age=86400"),
+            ], data
 
-        self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+        return text_error(HTTPStatus.NOT_FOUND, "Not found")
 
-    def do_POST(self) -> None:
-        parsed = urllib.parse.urlparse(self.path)
-        parts = [p for p in parsed.path.split("/") if p]
+    if method == "POST":
+        parts = [p for p in path.split("/") if p]
 
-        # POST /api/mark_all_reviewed
         if parts == ["api", "mark_all_reviewed"]:
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 cur = conn.execute(
                     """
@@ -2911,21 +2893,16 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 stats = query_stats(conn)
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"updated": updated, "stats": stats})
-            return
+            return json_response(HTTPStatus.OK, {"updated": updated, "stats": stats})
 
-        # POST /api/category/reorder
         if parts == ["api", "category", "reorder"]:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            raw = self.rfile.read(min(length, 65536)) if length > 0 else b"{}"
             try:
-                payload = json.loads(raw.decode("utf-8"))
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
                 cat_name = str(payload.get("category", "")).strip()
                 photo_ids = [int(x) for x in payload.get("photo_ids", [])]
             except Exception:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
-                return
-            conn = open_db(self.db_path)
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+            conn = open_db(db_path)
             try:
                 for pos, pid in enumerate(photo_ids, start=1):
                     conn.execute(
@@ -2935,95 +2912,73 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                 conn.commit()
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"ok": True})
-            return
+            return json_response(HTTPStatus.OK, {"ok": True})
 
-        # POST /api/state
         if parts == ["api", "state"]:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            raw = self.rfile.read(min(length, 16384)) if length > 0 else b"{}"
             try:
-                payload = json.loads(raw.decode("utf-8"))
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
             except Exception:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
-                return
-            conn = open_db(self.db_path)
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+            conn = open_db(db_path)
             try:
                 save_reviewer_state(conn, payload)
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"ok": True})
-            return
+            return json_response(HTTPStatus.OK, {"ok": True})
 
-        # POST /api/categories
         if parts == ["api", "categories"]:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            raw = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
             try:
-                payload = json.loads(raw.decode("utf-8"))
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
                 name = str(payload.get("name", "")).strip()
             except Exception:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
-                return
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
             if not name:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Category name required"})
-                return
-            conn = open_db(self.db_path)
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Category name required"})
+            conn = open_db(db_path)
             try:
                 conn.execute("INSERT OR IGNORE INTO categories (name) VALUES (?)", (name,))
                 conn.commit()
                 cats = list_categories(conn)
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"name": name, "categories": cats})
-            return
+            return json_response(HTTPStatus.OK, {"name": name, "categories": cats})
 
-        # POST /api/photo/<id>/category
         if len(parts) == 4 and parts[0] == "api" and parts[1] == "photo" and parts[3] == "category" and parts[2].isdigit():
             photo_id = int(parts[2])
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            raw = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
             try:
-                payload = json.loads(raw.decode("utf-8"))
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
                 cat = payload.get("category")
                 cat_val = str(cat).strip() if cat is not None and str(cat).strip() else None
             except Exception:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
-                return
-            conn = open_db(self.db_path)
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+            conn = open_db(db_path)
             try:
                 cur = conn.execute(
                     "UPDATE photos SET category = ? WHERE id = ?",
                     (cat_val, photo_id),
                 )
                 if cur.rowcount == 0:
-                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
-                    return
+                    return json_response(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
                 conn.commit()
             finally:
                 conn.close()
-            self.send_json(HTTPStatus.OK, {"id": photo_id, "category": cat_val})
-            return
+            return json_response(HTTPStatus.OK, {"id": photo_id, "category": cat_val})
 
-        # POST /api/photo/<id>/star
         if len(parts) == 4 and parts[0] == "api" and parts[1] == "photo" and parts[3] == "star" and parts[2].isdigit():
             photo_id = int(parts[2])
-            length = int(self.headers.get("Content-Length", "0") or 0)
             delta = 1
             set_val: Optional[int] = None
-            if length > 0:
-                raw = self.rfile.read(min(length, 4096))
+            if body_bytes:
                 try:
-                    payload = json.loads(raw.decode("utf-8"))
+                    payload = json.loads(body_bytes.decode("utf-8"))
                     if "set" in payload and payload["set"] is not None:
                         set_val = int(payload["set"])
                     else:
                         delta = int(payload.get("delta", 1))
                 except Exception:
-                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
-                    return
+                    return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
 
-            conn = open_db(self.db_path)
+            conn = open_db(db_path)
             try:
                 if set_val is not None:
                     cur = conn.execute(
@@ -3052,23 +3007,113 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
                         (delta, photo_id),
                     )
                 if cur.rowcount == 0:
-                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
-                    return
+                    return json_response(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
                 conn.commit()
                 row = conn.execute("SELECT starred FROM photos WHERE id = ?", (photo_id,)).fetchone()
                 stats = query_stats(conn)
             finally:
                 conn.close()
 
-            self.send_json(HTTPStatus.OK, {"id": photo_id, "starred": row["starred"], "stats": stats})
-            return
+            return json_response(HTTPStatus.OK, {"id": photo_id, "starred": row["starred"], "stats": stats})
 
-        self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+        return text_error(HTTPStatus.NOT_FOUND, "Not found")
+
+    return text_error(HTTPStatus.METHOD_NOT_ALLOWED, "Method not allowed")
+
+
+class PhotoReviewerHandler(BaseHTTPRequestHandler):
+    db_path: Path
+    thumb_root: Optional[Path]
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def _handle(self, method: str) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        body_bytes = self.rfile.read(min(length, 65536)) if length > 0 and method == "POST" else b""
+        status, headers, body = dispatch_request(
+            method=method,
+            path=parsed.path,
+            query=parsed.query,
+            raw_cookie=self.headers.get("Cookie", ""),
+            body_bytes=body_bytes,
+            db_path=self.db_path,
+            thumb_root=self.thumb_root,
+            base_path="",
+        )
+        self.send_response(status)
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        self._handle("GET")
+
+    def do_POST(self) -> None:
+        self._handle("POST")
+
+
+def resolve_db_and_thumbs(db_arg: Optional[str] = None, thumb_arg: Optional[str] = None) -> Tuple[Path, Optional[Path]]:
+    env_db = os.environ.get("PHOTO_DB_PATH") or os.environ.get("PHOTOS_DB")
+    if db_arg:
+        db_path = Path(db_arg).resolve()
+    elif env_db:
+        db_path = Path(env_db).resolve()
+    else:
+        cwd_db = Path(DEFAULT_DB_PATH).resolve()
+        script_db = (Path(__file__).resolve().parent / "makerspace_photos" / "photos.db").resolve()
+        db_path = cwd_db if cwd_db.is_file() else script_db
+
+    env_thumb = os.environ.get("PHOTO_THUMB_ROOT")
+    if thumb_arg:
+        thumb_root = Path(thumb_arg).resolve()
+    elif env_thumb:
+        thumb_root = Path(env_thumb).resolve()
+    else:
+        thumb_root = (db_path.parent / "thumbnails").resolve()
+
+    return db_path, (thumb_root if thumb_root.exists() else None)
+
+
+def run_cgi() -> int:
+    db_path, thumb_root = resolve_db_and_thumbs()
+    if not db_path.is_file():
+        status, headers, body = text_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Database not found: {db_path}")
+    else:
+        method = os.environ.get("REQUEST_METHOD", "GET").upper()
+        path = os.environ.get("PATH_INFO", "/") or "/"
+        query = os.environ.get("QUERY_STRING", "")
+        raw_cookie = os.environ.get("HTTP_COOKIE", "")
+        base_path = os.environ.get("SCRIPT_NAME", "").rstrip("/")
+        length = int(os.environ.get("CONTENT_LENGTH", "0") or 0)
+        body_bytes = sys.stdin.buffer.read(min(length, 65536)) if length > 0 and method == "POST" else b""
+        status, headers, body = dispatch_request(
+            method=method,
+            path=path,
+            query=query,
+            raw_cookie=raw_cookie,
+            body_bytes=body_bytes,
+            db_path=db_path,
+            thumb_root=thumb_root,
+            base_path=base_path,
+        )
+
+    reason = HTTPStatus(status).phrase if isinstance(status, int) else "OK"
+    out = sys.stdout.buffer
+    out.write(f"Status: {int(status)} {reason}\r\n".encode("ascii"))
+    for k, v in headers:
+        out.write(f"{k}: {v}\r\n".encode("latin-1"))
+    out.write(b"\r\n")
+    out.write(body)
+    out.flush()
+    return 0
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Standalone web server for rapid photo viewing and starring.")
-    parser.add_argument("--db", default=DEFAULT_DB_PATH, help=f"Path to photos.db (default: {DEFAULT_DB_PATH})")
+    parser = argparse.ArgumentParser(description="Standalone web server or Apache CGI script for photo reviewing.")
+    parser.add_argument("--db", default=None, help=f"Path to photos.db (default: {DEFAULT_DB_PATH})")
     parser.add_argument(
         "--thumb-root",
         default=None,
@@ -3076,23 +3121,28 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"Bind address (default: {DEFAULT_HOST})")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"HTTP port (default: {DEFAULT_PORT})")
+    parser.add_argument("--cgi", action="store_true", help="Run as a single-request CGI script")
     return parser.parse_args(argv)
 
 
 def main(argv=None) -> int:
+    if os.environ.get("GATEWAY_INTERFACE"):
+        return run_cgi()
+
     args = parse_args(argv)
-    db_path = Path(args.db).resolve()
+    if args.cgi:
+        return run_cgi()
+
+    db_path, thumb_root = resolve_db_and_thumbs(args.db, args.thumb_root)
     if not db_path.is_file():
         print(f"Database not found: {db_path}", file=sys.stderr)
         return 1
-
-    thumb_root = Path(args.thumb_root).resolve() if args.thumb_root else (db_path.parent / "thumbnails").resolve()
 
     class BoundHandler(PhotoReviewerHandler):
         pass
 
     BoundHandler.db_path = db_path
-    BoundHandler.thumb_root = thumb_root if thumb_root.exists() else None
+    BoundHandler.thumb_root = thumb_root
 
     server = ThreadingHTTPServer((args.host, args.port), BoundHandler)
     print(f"Photo Reviewer running at http://{args.host}:{args.port}/")
