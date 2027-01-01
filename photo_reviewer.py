@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.4"
+GUI_VERSION = "v1.5"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -351,12 +351,10 @@ HTML_PAGE = """<!DOCTYPE html>
         <input type="number" id="gotoInput" min="1" placeholder="Go to #" title="Jump to image number">
         <button type="submit">Go</button>
       </form>
-      <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--muted); cursor:pointer;" title="Automatically advance to Next photo when clicking a category button">
-        <input type="checkbox" id="autoNextChk" checked>
-        Auto-next on click
-      </label>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
+      <button id="markReviewedBtn" title="Demote all 0-star photos to -1 so future imports stand out at 0 stars">Mark All 0★ → -1</button>
       <a href="/categorize" style="text-decoration:none;"><button type="button" title="Categorize starred photos">Categorize Starred →</button></a>
+      <a href="/rank" style="text-decoration:none;"><button type="button" title="Rank photos within categories">Rank Categories →</button></a>
       <button id="restartBtn" title="Back to start of current filter">Restart</button>
       <button id="prevBtn" disabled>← Prev</button>
       <button id="nextBtn" class="primary" disabled>Next →</button>
@@ -391,6 +389,7 @@ HTML_PAGE = """<!DOCTYPE html>
     const prevBtn = document.getElementById("prevBtn");
     const nextBtn = document.getElementById("nextBtn");
     const restartBtn = document.getElementById("restartBtn");
+    const markReviewedBtn = document.getElementById("markReviewedBtn");
     const filterSelect = document.getElementById("filterSelect");
     const pageSizeSelect = document.getElementById("pageSizeSelect");
     const gotoForm = document.getElementById("gotoForm");
@@ -691,6 +690,19 @@ HTML_PAGE = """<!DOCTYPE html>
     nextBtn.addEventListener("click", goNext);
     prevBtn.addEventListener("click", goPrev);
     restartBtn.addEventListener("click", restart);
+
+    markReviewedBtn.addEventListener("click", async () => {
+      const zeroCount = state.currentPage && state.currentPage.stats ? state.currentPage.stats.zero_stars : "?";
+      if (!confirm(`Demote all ${zeroCount} unreviewed (0★) photos to -1?\n\nNew future imports will start at 0★ so you can easily filter only new photos.`)) {
+        return;
+      }
+      const res = await fetch("/api/mark_all_reviewed", { method: "POST" });
+      if (res.ok) {
+        const out = await res.json();
+        alert(`Marked ${out.updated} photos as -1 (reviewed).`);
+        restart();
+      }
+    });
 
     filterSelect.addEventListener("change", () => {
       state.filter = filterSelect.value;
@@ -1029,6 +1041,7 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
         Auto-next on click
       </label>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
+      <a href="/rank" style="text-decoration:none;"><button type="button">Rank Categories →</button></a>
       <button id="restartBtn">Restart</button>
       <button id="prevBtn" disabled>← Prev</button>
       <button id="nextBtn" class="primary" disabled>Next →</button>
@@ -1542,6 +1555,467 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
 """
 
 
+RANK_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rank Photos by Category</title>
+  <style>
+    :root {
+      --bg: #111317;
+      --panel: #1a1e24;
+      --card: #20252d;
+      --card-hover: #282e38;
+      --text: #e8ecf1;
+      --muted: #98a2b3;
+      --accent: #f5b942;
+      --blue: #4c8dff;
+      --border: #2d3440;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+    button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) {
+      background: var(--card-hover);
+      border-color: #4b5568;
+    }
+    button:disabled { opacity: 0.4; cursor: default; }
+    main {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 14px;
+      padding: 14px 18px;
+      height: calc(100vh - 58px);
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; height: auto; }
+    }
+    .sidebar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .cat-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text);
+      text-align: left;
+      font-size: 13px;
+    }
+    .cat-row:hover {
+      background: var(--card);
+    }
+    .cat-row.active {
+      background: rgba(76, 141, 255, 0.16);
+      border-color: var(--blue);
+      font-weight: 600;
+    }
+    .cat-row.empty {
+      color: var(--muted);
+      opacity: 0.6;
+    }
+    .count-badge {
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .cat-row.active .count-badge {
+      color: #fff;
+      border-color: var(--blue);
+    }
+    .content {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .content-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .rank-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 12px;
+    }
+    .rank-card {
+      background: var(--card);
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      cursor: grab;
+    }
+    .rank-card.drag-over {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.35);
+    }
+    .thumb-wrap {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      background: #0b0d10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .thumb-wrap img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .rank-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(17, 19, 23, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .star-badge {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: rgba(17, 19, 23, 0.9);
+      border: 1px solid var(--accent);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .card-body {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .card-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .card-actions button {
+      padding: 3px 7px;
+      font-size: 11.5px;
+    }
+    .card-actions button.danger {
+      color: #ff8a8a;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a href="/" style="text-decoration:none;"><button type="button">← Reviewer</button></a>
+      <a href="/categorize" style="text-decoration:none;"><button type="button">← Categorize</button></a>
+      <span>Rank by Category</span>
+      <span style="font-size:11px;color:var(--muted);opacity:0.7;">__GUI_VERSION__</span>
+    </div>
+    <div style="font-size:12.5px;color:var(--muted);">
+      Drag cards to reorder, or use <strong>⤒ Top</strong> / <strong>↑</strong> / <strong>↓</strong> / <strong>⤓ Bot</strong>. Changes save automatically.
+    </div>
+  </header>
+
+  <main>
+    <aside class="sidebar" id="catList"></aside>
+    <section class="content">
+      <div class="content-header">
+        <div>
+          <strong id="selectedCatTitle">Select a category</strong>
+          <span id="selectedCatCount" style="color:var(--muted);font-size:13px;margin-left:8px;"></span>
+        </div>
+        <span id="saveStatus" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div class="rank-grid" id="rankGrid"></div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      categories: [],
+      selectedCategory: null,
+      photos: [],
+      dragIndex: null,
+    };
+
+    const catListEl = document.getElementById("catList");
+    const rankGridEl = document.getElementById("rankGrid");
+    const selectedTitleEl = document.getElementById("selectedCatTitle");
+    const selectedCountEl = document.getElementById("selectedCatCount");
+    const saveStatusEl = document.getElementById("saveStatus");
+
+    async function loadCategoryCounts(selectFirst = false) {
+      const res = await fetch("/api/category_counts");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.categories = data.categories || [];
+      renderSidebar();
+
+      if (selectFirst && !state.selectedCategory) {
+        const firstNonEmpty = state.categories.find((c) => c.count > 0) || state.categories[0];
+        if (firstNonEmpty) selectCategory(firstNonEmpty.name);
+      }
+    }
+
+    function renderSidebar() {
+      catListEl.replaceChildren();
+      for (const c of state.categories) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cat-row" +
+          (state.selectedCategory === c.name ? " active" : "") +
+          (c.count === 0 ? " empty" : "");
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = c.name;
+
+        const badge = document.createElement("span");
+        badge.className = "count-badge";
+        badge.textContent = String(c.count);
+
+        btn.appendChild(nameSpan);
+        btn.appendChild(badge);
+        btn.addEventListener("click", () => selectCategory(c.name));
+        catListEl.appendChild(btn);
+      }
+    }
+
+    async function selectCategory(catName) {
+      state.selectedCategory = catName;
+      renderSidebar();
+      selectedTitleEl.textContent = catName;
+      saveStatusEl.textContent = "Loading...";
+      const params = new URLSearchParams({ category: catName });
+      const res = await fetch("/api/category_photos?" + params.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      state.photos = data.items || [];
+      selectedCountEl.textContent = `(${state.photos.length} starred photos)`;
+      saveStatusEl.textContent = "";
+      renderGrid();
+    }
+
+    async function saveOrder() {
+      if (!state.selectedCategory) return;
+      saveStatusEl.textContent = "Saving order...";
+      const res = await fetch("/api/category/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: state.selectedCategory,
+          photo_ids: state.photos.map((p) => p.id),
+        }),
+      });
+      saveStatusEl.textContent = res.ok ? "Saved" : "Error saving";
+    }
+
+    function moveItem(fromIdx, toIdx) {
+      if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= state.photos.length || toIdx >= state.photos.length) {
+        return;
+      }
+      const [item] = state.photos.splice(fromIdx, 1);
+      state.photos.splice(toIdx, 0, item);
+      renderGrid();
+      saveOrder();
+    }
+
+    async function unstarPhoto(photoId, idx) {
+      const res = await fetch(`/api/photo/${photoId}/star`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ set: 0 }),
+      });
+      if (res.ok) {
+        state.photos.splice(idx, 1);
+        selectedCountEl.textContent = `(${state.photos.length} starred photos)`;
+        renderGrid();
+        loadCategoryCounts(false);
+      }
+    }
+
+    async function removeCategory(photoId, idx) {
+      const res = await fetch(`/api/photo/${photoId}/category`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: null }),
+      });
+      if (res.ok) {
+        state.photos.splice(idx, 1);
+        selectedCountEl.textContent = `(${state.photos.length} starred photos)`;
+        renderGrid();
+        loadCategoryCounts(false);
+      }
+    }
+
+    function renderGrid() {
+      rankGridEl.replaceChildren();
+      if (!state.photos.length) {
+        const empty = document.createElement("div");
+        empty.style.color = "var(--muted)";
+        empty.style.padding = "24px";
+        empty.textContent = "No starred photos in this category yet.";
+        rankGridEl.appendChild(empty);
+        return;
+      }
+
+      state.photos.forEach((item, idx) => {
+        const card = document.createElement("div");
+        card.className = "rank-card";
+        card.draggable = true;
+        card.title = item.folder_name ? `${item.folder_name}/${item.file_name}` : item.file_name;
+
+        card.addEventListener("dragstart", (e) => {
+          state.dragIndex = idx;
+          e.dataTransfer.effectAllowed = "move";
+        });
+        card.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          card.classList.add("drag-over");
+        });
+        card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+        card.addEventListener("drop", (e) => {
+          e.preventDefault();
+          card.classList.remove("drag-over");
+          if (state.dragIndex !== null && state.dragIndex !== idx) {
+            moveItem(state.dragIndex, idx);
+          }
+          state.dragIndex = null;
+        });
+
+        const wrap = document.createElement("div");
+        wrap.className = "thumb-wrap";
+
+        const img = document.createElement("img");
+        img.src = item.thumb_url;
+        img.alt = item.file_name;
+
+        const rBadge = document.createElement("div");
+        rBadge.className = "rank-badge";
+        rBadge.textContent = `#${idx + 1}`;
+
+        const sBadge = document.createElement("div");
+        sBadge.className = "star-badge";
+        sBadge.textContent = `★ ${item.starred}`;
+
+        wrap.appendChild(img);
+        wrap.appendChild(rBadge);
+        wrap.appendChild(sBadge);
+
+        const body = document.createElement("div");
+        body.className = "card-body";
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "card-name";
+        nameEl.textContent = item.file_name;
+
+        const actions = document.createElement("div");
+        actions.className = "card-actions";
+
+        const mkBtn = (label, title, onClick, disabled = false, cls = "") => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = label;
+          b.title = title;
+          b.disabled = disabled;
+          if (cls) b.className = cls;
+          b.addEventListener("click", onClick);
+          return b;
+        };
+
+        actions.appendChild(mkBtn("⤒ Top", "Move to #1", () => moveItem(idx, 0), idx === 0));
+        actions.appendChild(mkBtn("↑", "Move up", () => moveItem(idx, idx - 1), idx === 0));
+        actions.appendChild(mkBtn("↓", "Move down", () => moveItem(idx, idx + 1), idx === state.photos.length - 1));
+        actions.appendChild(mkBtn("⤓ Bot", "Move to bottom", () => moveItem(idx, state.photos.length - 1), idx === state.photos.length - 1));
+        actions.appendChild(mkBtn("Unstar", "Reset stars to 0", () => unstarPhoto(item.id, idx), false, "danger"));
+        actions.appendChild(mkBtn("✕ Cat", "Remove from this category", () => removeCategory(item.id, idx), false, "danger"));
+
+        body.appendChild(nameEl);
+        body.appendChild(actions);
+
+        card.appendChild(wrap);
+        card.appendChild(body);
+        rankGridEl.appendChild(card);
+      });
+    }
+
+    loadCategoryCounts(true);
+  </script>
+</body>
+</html>
+"""
+
+
 def format_bytes(num_bytes: Optional[int]) -> str:
     if num_bytes is None:
         return "—"
@@ -1574,6 +2048,10 @@ def open_db(db_path: Path) -> sqlite3.Connection:
             "INSERT OR IGNORE INTO categories (name) VALUES (?)",
             [(c,) for c in DEFAULT_CATEGORIES],
         )
+        conn.commit()
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
+    if cols and "rank_order" not in cols:
+        conn.execute("ALTER TABLE photos ADD COLUMN rank_order INTEGER")
         conn.commit()
     return conn
 
@@ -1796,6 +2274,68 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if path == "/rank":
+            body = RANK_PAGE.replace("__GUI_VERSION__", GUI_VERSION).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/api/category_counts":
+            conn = open_db(self.db_path)
+            try:
+                cats = list_categories(conn)
+                rows = conn.execute(
+                    """
+                    SELECT category, COUNT(*) AS cnt
+                    FROM photos
+                    WHERE is_image = 1 AND status = 'done' AND starred >= 1 AND category IS NOT NULL AND category != ''
+                    GROUP BY category
+                    """
+                ).fetchall()
+                counts = {r["category"]: r["cnt"] for r in rows}
+                result = [{"id": c["id"], "name": c["name"], "count": counts.get(c["name"], 0)} for c in cats]
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"categories": result})
+            return
+
+        if path == "/api/category_photos":
+            qs = urllib.parse.parse_qs(parsed.query)
+            cat_name = qs.get("category", [""])[0].strip()
+            conn = open_db(self.db_path)
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, folder_name, file_name, file_size, resolution, starred, category, rank_order
+                    FROM photos
+                    WHERE is_image = 1 AND status = 'done' AND starred >= 1 AND category = ?
+                    ORDER BY COALESCE(rank_order, 999999999) ASC, starred DESC, id ASC
+                    """,
+                    (cat_name,),
+                ).fetchall()
+                items = [
+                    {
+                        "id": r["id"],
+                        "folder_name": r["folder_name"],
+                        "file_name": r["file_name"],
+                        "size_human": format_bytes(r["file_size"]),
+                        "resolution": r["resolution"],
+                        "starred": r["starred"],
+                        "category": r["category"],
+                        "rank_order": r["rank_order"],
+                        "thumb_url": f"/thumb/{r['id']}",
+                    }
+                    for r in rows
+                ]
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"items": items})
+            return
+
         if path == "/api/categories":
             conn = open_db(self.db_path)
             try:
@@ -1910,6 +2450,49 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         parts = [p for p in parsed.path.split("/") if p]
 
+        # POST /api/mark_all_reviewed
+        if parts == ["api", "mark_all_reviewed"]:
+            conn = open_db(self.db_path)
+            try:
+                cur = conn.execute(
+                    """
+                    UPDATE photos
+                    SET starred = -1
+                    WHERE is_image = 1 AND status = 'done' AND COALESCE(starred, 0) = 0
+                    """
+                )
+                updated = cur.rowcount
+                conn.commit()
+                stats = query_stats(conn)
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"updated": updated, "stats": stats})
+            return
+
+        # POST /api/category/reorder
+        if parts == ["api", "category", "reorder"]:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw = self.rfile.read(min(length, 65536)) if length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                cat_name = str(payload.get("category", "")).strip()
+                photo_ids = [int(x) for x in payload.get("photo_ids", [])]
+            except Exception:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+                return
+            conn = open_db(self.db_path)
+            try:
+                for pos, pid in enumerate(photo_ids, start=1):
+                    conn.execute(
+                        "UPDATE photos SET rank_order = ? WHERE id = ? AND category = ?",
+                        (pos, pid, cat_name),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"ok": True})
+            return
+
         # POST /api/state
         if parts == ["api", "state"]:
             length = int(self.headers.get("Content-Length", "0") or 0)
@@ -1982,18 +2565,27 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             photo_id = int(parts[2])
             length = int(self.headers.get("Content-Length", "0") or 0)
             delta = 1
+            set_val: Optional[int] = None
             if length > 0:
                 raw = self.rfile.read(min(length, 4096))
                 try:
                     payload = json.loads(raw.decode("utf-8"))
-                    delta = int(payload.get("delta", 1))
+                    if "set" in payload and payload["set"] is not None:
+                        set_val = int(payload["set"])
+                    else:
+                        delta = int(payload.get("delta", 1))
                 except Exception:
                     self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
                     return
 
             conn = open_db(self.db_path)
             try:
-                if delta > 0:
+                if set_val is not None:
+                    cur = conn.execute(
+                        "UPDATE photos SET starred = ? WHERE id = ?",
+                        (set_val, photo_id),
+                    )
+                elif delta > 0:
                     cur = conn.execute(
                         """
                         UPDATE photos
