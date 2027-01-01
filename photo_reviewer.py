@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.7"
+GUI_VERSION = "v1.8"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -1646,6 +1646,7 @@ RANK_PAGE = """<!DOCTYPE html>
       color: var(--text);
       text-align: left;
       font-size: 13px;
+      flex-shrink: 0;
     }
     .cat-row:hover {
       background: var(--card);
@@ -1834,15 +1835,27 @@ RANK_PAGE = """<!DOCTYPE html>
     const saveStatusEl = document.getElementById("saveStatus");
 
     async function loadCategoryCounts(selectFirst = false) {
-      const res = await fetch("/api/category_counts");
-      if (!res.ok) return;
-      const data = await res.json();
-      state.categories = data.categories || [];
-      renderSidebar();
+      try {
+        const res = await fetch("/api/category_counts");
+        if (!res.ok) {
+          saveStatusEl.textContent = `Error loading categories (HTTP ${res.status})`;
+          return;
+        }
+        const data = await res.json();
+        state.categories = data.categories || [];
+        renderSidebar();
 
-      if (selectFirst && !state.selectedCategory) {
-        const firstNonEmpty = state.categories.find((c) => c.count > 0) || state.categories[0];
-        if (firstNonEmpty) selectCategory(firstNonEmpty.name);
+        if (!state.categories.length) {
+          catListEl.textContent = "No categories found in DB.";
+          return;
+        }
+
+        if (selectFirst && !state.selectedCategory) {
+          const firstNonEmpty = state.categories.find((c) => c.count > 0) || state.categories[0];
+          if (firstNonEmpty) selectCategory(firstNonEmpty.name);
+        }
+      } catch (err) {
+        saveStatusEl.textContent = "Error loading categories: " + err.message;
       }
     }
 
