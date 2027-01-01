@@ -92,14 +92,34 @@ HTML_PAGE = """<!DOCTYPE html>
       align-items: center;
       gap: 8px;
     }
-    select, button {
+    select, button, input[type="number"] {
       background: var(--card);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 6px 11px;
       font-size: 13px;
+    }
+    select, button {
       cursor: pointer;
+    }
+    input[type="number"] {
+      width: 82px;
+      padding: 6px 8px;
+    }
+    .goto-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pos-badge {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
     }
     button:hover:not(:disabled) {
       background: var(--card-hover);
@@ -159,6 +179,14 @@ HTML_PAGE = """<!DOCTYPE html>
     .card.starred {
       border-color: var(--accent);
       box-shadow: 0 0 0 1px var(--accent-glow), 0 4px 14px var(--accent-glow);
+    }
+    .card.rejected {
+      border-color: #b44b4b;
+      opacity: 0.65;
+    }
+    .card.rejected .star-pill {
+      color: #ff8a8a;
+      border-color: #b44b4b;
     }
     .thumb-wrap {
       width: 100%;
@@ -252,6 +280,7 @@ HTML_PAGE = """<!DOCTYPE html>
   <header>
     <div class="brand">
       <span>Photo Reviewer</span>
+      <span class="pos-badge" id="positionText">Images —</span>
       <span class="stats" id="statsText">Loading...</span>
     </div>
     <div class="controls">
@@ -261,6 +290,7 @@ HTML_PAGE = """<!DOCTYPE html>
           <option value="zero" selected>0 Stars (Unreviewed)</option>
           <option value="starred">1+ Stars</option>
           <option value="two_plus">2+ Stars</option>
+          <option value="rejected">-1 (Rejected)</option>
           <option value="all">All Photos</option>
         </select>
       </label>
@@ -274,6 +304,10 @@ HTML_PAGE = """<!DOCTYPE html>
           <option value="48">48</option>
         </select>
       </label>
+      <form class="goto-wrap" id="gotoForm">
+        <input type="number" id="gotoInput" min="1" placeholder="Go to #" title="Jump to image number">
+        <button type="submit">Go</button>
+      </form>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
       <button id="restartBtn" title="Back to start of current filter">Restart</button>
       <button id="prevBtn" disabled>← Prev</button>
@@ -303,6 +337,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     const gridEl = document.getElementById("grid");
     const emptyEl = document.getElementById("emptyState");
+    const positionEl = document.getElementById("positionText");
     const statsEl = document.getElementById("statsText");
     const prefetchBadge = document.getElementById("prefetchBadge");
     const prevBtn = document.getElementById("prevBtn");
@@ -310,18 +345,24 @@ HTML_PAGE = """<!DOCTYPE html>
     const restartBtn = document.getElementById("restartBtn");
     const filterSelect = document.getElementById("filterSelect");
     const pageSizeSelect = document.getElementById("pageSizeSelect");
+    const gotoForm = document.getElementById("gotoForm");
+    const gotoInput = document.getElementById("gotoInput");
 
-    function buildQuery(afterId) {
+    function buildQuery(afterId, index = null) {
       const params = new URLSearchParams({
         filter: state.filter,
         limit: String(state.pageSize),
-        after_id: String(afterId),
       });
+      if (index !== null && index >= 1) {
+        params.set("index", String(index));
+      } else {
+        params.set("after_id", String(afterId));
+      }
       return "/api/photos?" + params.toString();
     }
 
-    async function fetchPageData(afterId) {
-      const res = await fetch(buildQuery(afterId));
+    async function fetchPageData(afterId, index = null) {
+      const res = await fetch(buildQuery(afterId, index));
       if (!res.ok) throw new Error("Failed to fetch photos");
       return await res.json();
     }
@@ -405,13 +446,20 @@ HTML_PAGE = """<!DOCTYPE html>
       });
     }
 
+    function applyStarVisual(cardEl, pillEl, stars) {
+      cardEl.dataset.stars = String(stars);
+      pillEl.textContent = stars < 0 ? `✕ ${stars}` : `★ ${stars}`;
+      cardEl.classList.toggle("starred", stars > 0);
+      cardEl.classList.toggle("rejected", stars < 0);
+    }
+
     async function mutateStar(photoId, delta, cardEl, pillEl) {
-      // Optimistic update
+      // Optimistic update: +1 wraps 5 -> -1; -1 clamps at -1
       const current = Number(cardEl.dataset.stars || "0");
-      const optimistic = Math.max(0, current + delta);
-      cardEl.dataset.stars = String(optimistic);
-      pillEl.textContent = `★ ${optimistic}`;
-      cardEl.classList.toggle("starred", optimistic > 0);
+      const optimistic = delta > 0
+        ? (current >= 5 ? -1 : current + 1)
+        : Math.max(-1, current - 1);
+      applyStarVisual(cardEl, pillEl, optimistic);
 
       try {
         const res = await fetch(`/api/photo/${photoId}/star`, {
@@ -421,21 +469,22 @@ HTML_PAGE = """<!DOCTYPE html>
         });
         if (!res.ok) throw new Error("Star update failed");
         const out = await res.json();
-        cardEl.dataset.stars = String(out.starred);
-        pillEl.textContent = `★ ${out.starred}`;
-        cardEl.classList.toggle("starred", out.starred > 0);
+        applyStarVisual(cardEl, pillEl, out.starred);
         if (out.stats) updateStats(out.stats);
       } catch (err) {
         // Revert on failure
-        cardEl.dataset.stars = String(current);
-        pillEl.textContent = `★ ${current}`;
-        cardEl.classList.toggle("starred", current > 0);
+        applyStarVisual(cardEl, pillEl, current);
       }
     }
 
     function renderPage(data) {
       state.currentPage = data;
       updateStats(data.stats);
+      if (data.items && data.items.length > 0 && data.total_matching > 0) {
+        positionEl.textContent = `Images ${data.start_index}–${data.end_index} of ${data.total_matching}`;
+      } else {
+        positionEl.textContent = `Images 0 of ${data.total_matching || 0}`;
+      }
       gridEl.replaceChildren();
 
       if (!data.items || data.items.length === 0) {
@@ -452,8 +501,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
       for (const item of data.items) {
         const card = document.createElement("div");
-        card.className = "card" + (item.starred > 0 ? " starred" : "");
-        card.dataset.stars = String(item.starred);
+        card.className = "card";
         card.title = item.folder_name ? `${item.folder_name}/${item.file_name}` : item.file_name;
 
         const thumbWrap = document.createElement("div");
@@ -466,7 +514,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
         const pill = document.createElement("div");
         pill.className = "star-pill";
-        pill.textContent = `★ ${item.starred}`;
+        applyStarVisual(card, pill, item.starred);
 
         thumbWrap.appendChild(img);
         thumbWrap.appendChild(pill);
@@ -580,6 +628,19 @@ HTML_PAGE = """<!DOCTYPE html>
       state.prefetched = null;
       loadPage(0, true);
     }
+
+    gotoForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const idx = Number(gotoInput.value);
+      if (!Number.isFinite(idx) || idx < 1) return;
+      state.prefetched = null;
+      const data = await fetchPageData(0, Math.floor(idx));
+      const newAfterId = data.current_after_id || 0;
+      state.currentAfterId = newAfterId;
+      state.historyStack = newAfterId > 0 ? [0, newAfterId] : [0];
+      saveState();
+      renderPage(data);
+    });
 
     nextBtn.addEventListener("click", goNext);
     prevBtn.addEventListener("click", goPrev);
@@ -719,27 +780,52 @@ def query_photos(
     filter_mode: str,
     after_id: int,
     limit: int,
+    index: Optional[int] = None,
 ) -> Dict[str, Any]:
-    clauses = ["is_image = 1", "status = 'done'", "id > ?"]
-    params: List[Any] = [after_id]
+    base_clauses = ["is_image = 1", "status = 'done'"]
 
     if filter_mode == "zero":
-        clauses.append("starred = 0")
+        base_clauses.append("starred = 0")
     elif filter_mode == "starred":
-        clauses.append("starred >= 1")
+        base_clauses.append("starred >= 1")
     elif filter_mode == "two_plus":
-        clauses.append("starred >= 2")
+        base_clauses.append("starred >= 2")
+    elif filter_mode == "rejected":
+        base_clauses.append("starred < 0")
 
-    where_sql = " AND ".join(clauses)
+    base_where = " AND ".join(base_clauses)
+    total_matching = conn.execute(
+        f"SELECT COUNT(*) AS c FROM photos WHERE {base_where}"
+    ).fetchone()["c"]
+
+    if index is not None:
+        if index <= 1 or total_matching == 0:
+            after_id = 0
+        else:
+            target_idx = min(index, total_matching)
+            if target_idx <= 1:
+                after_id = 0
+            else:
+                prev_row = conn.execute(
+                    f"SELECT id FROM photos WHERE {base_where} ORDER BY id ASC LIMIT 1 OFFSET ?",
+                    (target_idx - 2,),
+                ).fetchone()
+                after_id = prev_row["id"] if prev_row else 0
+
+    offset_before = conn.execute(
+        f"SELECT COUNT(*) AS c FROM photos WHERE {base_where} AND id <= ?",
+        (after_id,),
+    ).fetchone()["c"]
+
     rows = conn.execute(
         f"""
         SELECT id, folder_name, file_name, file_size, resolution, starred
         FROM photos
-        WHERE {where_sql}
+        WHERE {base_where} AND id > ?
         ORDER BY id ASC
         LIMIT ?
         """,
-        (*params, limit + 1),
+        (after_id, limit + 1),
     ).fetchall()
 
     has_more = len(rows) > limit
@@ -758,11 +844,17 @@ def query_photos(
         for r in page_rows
     ]
     next_after_id = page_rows[-1]["id"] if page_rows else None
+    start_index = (offset_before + 1) if items else 0
+    end_index = (offset_before + len(items)) if items else 0
 
     return {
         "items": items,
         "has_more": has_more,
+        "current_after_id": after_id,
         "next_after_id": next_after_id,
+        "start_index": start_index,
+        "end_index": end_index,
+        "total_matching": total_matching,
         "stats": query_stats(conn),
     }
 
@@ -812,13 +904,15 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             try:
                 after_id = max(0, int(qs.get("after_id", ["0"])[0]))
                 limit = min(100, max(1, int(qs.get("limit", [str(DEFAULT_PAGE_SIZE)])[0])))
+                index_raw = qs.get("index", [None])[0]
+                index = max(1, int(index_raw)) if index_raw is not None else None
             except ValueError:
                 self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid query parameter"})
                 return
 
             conn = open_db(self.db_path)
             try:
-                data = query_photos(conn, filter_mode, after_id, limit)
+                data = query_photos(conn, filter_mode, after_id, limit, index=index)
             finally:
                 conn.close()
             self.send_json(HTTPStatus.OK, data)
@@ -905,14 +999,27 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
 
             conn = open_db(self.db_path)
             try:
-                cur = conn.execute(
-                    """
-                    UPDATE photos
-                    SET starred = MAX(0, COALESCE(starred, 0) + ?)
-                    WHERE id = ?
-                    """,
-                    (delta, photo_id),
-                )
+                if delta > 0:
+                    cur = conn.execute(
+                        """
+                        UPDATE photos
+                        SET starred = CASE
+                            WHEN COALESCE(starred, 0) >= 5 THEN -1
+                            ELSE COALESCE(starred, 0) + ?
+                        END
+                        WHERE id = ?
+                        """,
+                        (delta, photo_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE photos
+                        SET starred = MAX(-1, COALESCE(starred, 0) + ?)
+                        WHERE id = ?
+                        """,
+                        (delta, photo_id),
+                    )
                 if cur.rowcount == 0:
                     self.send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
                     return
