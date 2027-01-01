@@ -16,18 +16,27 @@ Features:
 
 import argparse
 import html
+import io
 import json
 import mimetypes
 import os
 import random
+import re
 import sqlite3
 import sys
 import urllib.parse
+import zipfile
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    Image = None
+    ImageOps = None
 
 
 DEFAULT_DB_PATH = "./makerspace_photos/photos.db"
@@ -36,7 +45,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.13"
+GUI_VERSION = "v1.15"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -1797,7 +1806,10 @@ RANK_PAGE = """<!DOCTYPE html>
           <strong id="selectedCatTitle">Select a category</strong>
           <span id="selectedCatCount" style="color:var(--muted);font-size:13px;margin-left:8px;"></span>
         </div>
-        <span id="saveStatus" style="font-size:12px;color:var(--muted);"></span>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <a id="downloadZipLink" href="#" style="text-decoration:none;display:none;"><button type="button">Download Zip</button></a>
+          <span id="saveStatus" style="font-size:12px;color:var(--muted);"></span>
+        </div>
       </div>
       <div class="rank-grid" id="rankGrid"></div>
     </section>
@@ -1820,6 +1832,37 @@ RANK_PAGE = """<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="cropModal" style="display:none; position:fixed; inset:0; z-index:60; background:rgba(0,0,0,0.82); align-items:center; justify-content:center; padding:18px;">
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:10px; max-width:92vw; max-height:92vh; padding:14px; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <strong id="cropTitle">Crop Photo</strong>
+        <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted);">
+          <label>Aspect:
+            <select id="cropAspect" style="background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:3px 6px;">
+              <option value="free" selected>Free</option>
+              <option value="1.7778">16:9 (Carousel)</option>
+              <option value="1.3333">4:3</option>
+              <option value="1">1:1 (Square)</option>
+            </select>
+          </label>
+          <span id="cropDims">Drag on image to select crop</span>
+        </div>
+      </div>
+      <div id="cropStage" style="position:relative; display:inline-block; align-self:center; max-width:86vw; max-height:72vh; overflow:hidden; background:#0b0d10; border-radius:6px; user-select:none; cursor:crosshair;">
+        <img id="cropImg" draggable="false" style="display:block; max-width:86vw; max-height:72vh; object-fit:contain;">
+        <div id="cropBox" style="display:none; position:absolute; border:2px solid var(--accent); box-shadow:0 0 0 9999px rgba(0,0,0,0.55); pointer-events:none;"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span id="cropStatus" style="font-size:12px; color:var(--muted);"></span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="cropResetBtn">Reset Selection</button>
+          <button type="button" id="cropCancelBtn">Cancel</button>
+          <button type="button" id="cropApplyBtn" style="background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600;" disabled>Apply Crop</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     const state = {
       categories: [],
@@ -1833,6 +1876,7 @@ RANK_PAGE = """<!DOCTYPE html>
     const selectedTitleEl = document.getElementById("selectedCatTitle");
     const selectedCountEl = document.getElementById("selectedCatCount");
     const saveStatusEl = document.getElementById("saveStatus");
+    const downloadZipLink = document.getElementById("downloadZipLink");
 
     async function loadCategoryCounts(selectFirst = false) {
       try {
@@ -1894,6 +1938,12 @@ RANK_PAGE = """<!DOCTYPE html>
       state.photos = data.items || [];
       selectedCountEl.textContent = `(${state.photos.length} starred photos)`;
       saveStatusEl.textContent = "";
+      if (state.photos.length > 0) {
+        downloadZipLink.href = "/api/category_zip?" + new URLSearchParams({ category: catName }).toString();
+        downloadZipLink.style.display = "inline-block";
+      } else {
+        downloadZipLink.style.display = "none";
+      }
       renderGrid();
     }
 
@@ -2046,6 +2096,15 @@ RANK_PAGE = """<!DOCTYPE html>
         actions.appendChild(mkBtn("Unstar", "Reset stars to 0", () => unstarPhoto(item.id, idx), false, "danger"));
         actions.appendChild(mkBtn("✕ Cat", "Remove from this category", () => removeCategory(item.id, idx), false, "danger"));
 
+        const dlLink = document.createElement("a");
+        dlLink.href = `/download/${item.id}`;
+        dlLink.style.textDecoration = "none";
+        const dlBtn = mkBtn("Download", "Download full-size original", () => {});
+        dlLink.appendChild(dlBtn);
+        actions.appendChild(dlLink);
+
+        actions.appendChild(mkBtn("Crop", "Crop image", () => openCropModal(item, img)));
+
         const catSelect = document.createElement("select");
         catSelect.title = "Move photo to another category";
         catSelect.style.cssText = "width:100%; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:3px 6px; font-size:11.5px;";
@@ -2109,6 +2168,138 @@ RANK_PAGE = """<!DOCTYPE html>
     closeExportBtn.addEventListener("click", () => { exportModal.style.display = "none"; });
     exportModal.addEventListener("click", (e) => {
       if (e.target === exportModal) exportModal.style.display = "none";
+    });
+
+    const cropModal = document.getElementById("cropModal");
+    const cropTitle = document.getElementById("cropTitle");
+    const cropAspect = document.getElementById("cropAspect");
+    const cropDims = document.getElementById("cropDims");
+    const cropStage = document.getElementById("cropStage");
+    const cropImg = document.getElementById("cropImg");
+    const cropBox = document.getElementById("cropBox");
+    const cropStatus = document.getElementById("cropStatus");
+    const cropResetBtn = document.getElementById("cropResetBtn");
+    const cropCancelBtn = document.getElementById("cropCancelBtn");
+    const cropApplyBtn = document.getElementById("cropApplyBtn");
+
+    let cropState = { item: null, cardImg: null, startX: 0, startY: 0, dragging: false, rect: null };
+
+    function updateCropBoxVisual() {
+      const r = cropState.rect;
+      if (!r || r.w < 4 || r.h < 4) {
+        cropBox.style.display = "none";
+        cropApplyBtn.disabled = true;
+        cropDims.textContent = "Drag on image to select crop";
+        return;
+      }
+      cropBox.style.display = "block";
+      cropBox.style.left = r.x + "px";
+      cropBox.style.top = r.y + "px";
+      cropBox.style.width = r.w + "px";
+      cropBox.style.height = r.h + "px";
+      cropApplyBtn.disabled = false;
+      const iw = cropImg.clientWidth || 1;
+      const ih = cropImg.clientHeight || 1;
+      const natW = cropImg.naturalWidth || iw;
+      const natH = cropImg.naturalHeight || ih;
+      const pxW = Math.round((r.w / iw) * natW);
+      const pxH = Math.round((r.h / ih) * natH);
+      cropDims.textContent = `${pxW} × ${pxH} px`;
+    }
+
+    function openCropModal(item, cardImg) {
+      cropState = { item, cardImg, startX: 0, startY: 0, dragging: false, rect: null };
+      cropTitle.textContent = `Crop: ${item.file_name}`;
+      cropStatus.textContent = "";
+      updateCropBoxVisual();
+      cropImg.onerror = () => {
+        if (!cropImg.src.includes("/thumb/")) {
+          cropImg.src = item.thumb_url;
+        }
+      };
+      cropImg.src = `/download/${item.id}?inline=1&t=${Date.now()}`;
+      cropModal.style.display = "flex";
+    }
+
+    cropStage.addEventListener("mousedown", (e) => {
+      const bounds = cropImg.getBoundingClientRect();
+      const x = Math.max(0, Math.min(bounds.width, e.clientX - bounds.left));
+      const y = Math.max(0, Math.min(bounds.height, e.clientY - bounds.top));
+      cropState.dragging = true;
+      cropState.startX = x;
+      cropState.startY = y;
+      cropState.rect = { x, y, w: 0, h: 0 };
+      updateCropBoxVisual();
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!cropState.dragging) return;
+      const bounds = cropImg.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(bounds.width, e.clientX - bounds.left));
+      const curY = Math.max(0, Math.min(bounds.height, e.clientY - bounds.top));
+      let dx = curX - cropState.startX;
+      let dy = curY - cropState.startY;
+      const aspectVal = cropAspect.value === "free" ? 0 : parseFloat(cropAspect.value);
+      if (aspectVal > 0) {
+        const signY = dy >= 0 ? 1 : -1;
+        const targetH = Math.abs(dx) / aspectVal;
+        dy = signY * targetH;
+      }
+      const x = dx >= 0 ? cropState.startX : Math.max(0, cropState.startX + dx);
+      const y = dy >= 0 ? cropState.startY : Math.max(0, cropState.startY + dy);
+      const w = Math.min(bounds.width - x, Math.abs(dx));
+      const h = Math.min(bounds.height - y, Math.abs(dy));
+      cropState.rect = { x, y, w, h };
+      updateCropBoxVisual();
+    });
+
+    window.addEventListener("mouseup", () => {
+      cropState.dragging = false;
+    });
+
+    cropResetBtn.addEventListener("click", () => {
+      cropState.rect = null;
+      updateCropBoxVisual();
+    });
+
+    cropCancelBtn.addEventListener("click", () => {
+      cropModal.style.display = "none";
+    });
+
+    cropApplyBtn.addEventListener("click", async () => {
+      const r = cropState.rect;
+      const item = cropState.item;
+      if (!r || !item) return;
+      const iw = cropImg.clientWidth || 1;
+      const ih = cropImg.clientHeight || 1;
+      cropStatus.textContent = "Cropping...";
+      cropApplyBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/photo/${item.id}/crop`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            x: r.x / iw,
+            y: r.y / ih,
+            w: r.w / iw,
+            h: r.h / ih,
+          }),
+        });
+        const out = await res.json();
+        if (!res.ok) {
+          cropStatus.textContent = out.error || "Crop failed";
+          cropApplyBtn.disabled = false;
+          return;
+        }
+        if (cropState.cardImg) {
+          const baseSrc = cropState.cardImg.src.split("?")[0];
+          cropState.cardImg.src = `${baseSrc}?t=${Date.now()}`;
+        }
+        cropModal.style.display = "none";
+      } catch (err) {
+        cropStatus.textContent = "Error: " + err.message;
+        cropApplyBtn.disabled = false;
+      }
     });
 
     loadCategoryCounts(true);
@@ -2317,7 +2508,10 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
           <strong id="selectedCatTitle">Select a category</strong>
           <span id="selectedCatCount" style="color:var(--muted);font-size:13px;margin-left:8px;"></span>
         </div>
-        <span id="statusText" style="font-size:12px;color:var(--muted);"></span>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <a id="downloadZipLink" href="#" style="text-decoration:none;display:none;"><button type="button" style="background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:12.5px;cursor:pointer;">Download Zip</button></a>
+          <span id="statusText" style="font-size:12px;color:var(--muted);"></span>
+        </div>
       </div>
       <div class="rank-grid" id="rankGrid"></div>
     </section>
@@ -2330,6 +2524,7 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
     const selectedTitleEl = document.getElementById("selectedCatTitle");
     const selectedCountEl = document.getElementById("selectedCatCount");
     const statusTextEl = document.getElementById("statusText");
+    const downloadZipLink = document.getElementById("downloadZipLink");
 
     async function loadCategoryCounts() {
       try {
@@ -2386,6 +2581,12 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
       state.photos = data.items || [];
       selectedCountEl.textContent = `(${state.photos.length} photos)`;
       statusTextEl.textContent = "";
+      if (state.photos.length > 0) {
+        downloadZipLink.href = "/api/category_zip?" + new URLSearchParams({ category: catName }).toString();
+        downloadZipLink.style.display = "inline-block";
+      } else {
+        downloadZipLink.style.display = "none";
+      }
       renderGrid();
     }
 
@@ -2431,12 +2632,22 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
         nameEl.className = "card-name";
         nameEl.textContent = item.file_name;
 
+        const metaRow = document.createElement("div");
+        metaRow.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px;";
         const metaEl = document.createElement("div");
         metaEl.className = "card-meta";
         metaEl.textContent = item.size_human + (item.resolution ? ` · ${item.resolution}` : "");
 
+        const dlLink = document.createElement("a");
+        dlLink.href = `/download/${item.id}`;
+        dlLink.style.cssText = "font-size:11.5px;color:var(--blue);text-decoration:none;flex-shrink:0;";
+        dlLink.textContent = "Download";
+
+        metaRow.appendChild(metaEl);
+        metaRow.appendChild(dlLink);
+
         body.appendChild(nameEl);
-        body.appendChild(metaEl);
+        body.appendChild(metaRow);
 
         card.appendChild(wrap);
         card.appendChild(body);
@@ -2561,6 +2772,8 @@ def render_html(template: str, base_path: str = "") -> bytes:
             .replace('fetch("/api/', f'fetch("{base_path}/api/')
             .replace('fetch(`/api/', f'fetch(`{base_path}/api/')
             .replace('"/api/photos?"', f'"{base_path}/api/photos?"')
+            .replace('"/api/category_zip?"', f'"{base_path}/api/category_zip?"')
+            .replace("`/download/${", f"`{base_path}/download/${{")
             .replace("Path=/;", f"Path={cookie_path};")
         )
     return out.encode("utf-8")
@@ -2733,6 +2946,44 @@ def text_error(status: int, message: str) -> Tuple[int, List[Tuple[str, str]], b
     return status, [("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(body)))], body
 
 
+def resolve_original_file(row: sqlite3.Row, originals_root: Optional[Path]) -> Optional[Path]:
+    cols = row.keys()
+    orig_str = row["original_path"] if "original_path" in cols else None
+    if orig_str:
+        p = Path(orig_str).resolve()
+        if p.is_file():
+            if originals_root is None:
+                return p
+            try:
+                p.relative_to(originals_root.resolve())
+                return p
+            except ValueError:
+                pass
+        norm = orig_str.replace("\\", "/")
+        if "/originals/" in norm and originals_root is not None:
+            rel = norm.split("/originals/", 1)[1].lstrip("/")
+            if ".." not in Path(rel).parts:
+                cand = (originals_root / rel).resolve()
+                if cand.is_file():
+                    return cand
+
+    if originals_root is not None:
+        folder = (row["folder_name"] or "").strip("/")
+        fname = row["file_name"]
+        parts = [p for p in folder.split("/") if p not in ("", ".", "..")] if folder else []
+        cand = (originals_root.joinpath(*parts, fname)).resolve()
+        try:
+            cand.relative_to(originals_root.resolve())
+            if cand.is_file():
+                return cand
+            jpg_cand = cand.with_suffix(".jpg")
+            if jpg_cand.is_file():
+                return jpg_cand
+        except ValueError:
+            pass
+    return None
+
+
 def dispatch_request(
     method: str,
     path: str,
@@ -2743,6 +2994,7 @@ def dispatch_request(
     thumb_root: Optional[Path],
     base_path: str = "",
     thumb_url_prefix: str = "",
+    originals_root: Optional[Path] = None,
 ) -> Tuple[int, List[Tuple[str, str]], bytes]:
     if not path:
         path = "/"
@@ -2881,6 +3133,85 @@ def dispatch_request(
                 conn.close()
             return json_response(HTTPStatus.OK, data)
 
+        if path == "/api/category_zip":
+            qs = urllib.parse.parse_qs(query)
+            cat_name = qs.get("category", [""])[0].strip()
+            if not cat_name:
+                return text_error(HTTPStatus.BAD_REQUEST, "category parameter required")
+            conn = open_db(db_path)
+            try:
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
+                orig_col = ", original_path" if "original_path" in cols else ""
+                rows = conn.execute(
+                    f"""
+                    SELECT id, folder_name, file_name{orig_col}
+                    FROM photos
+                    WHERE is_image = 1 AND status = 'done' AND starred >= 1 AND category = ?
+                    ORDER BY COALESCE(rank_order, 999999999) ASC, starred DESC, id ASC
+                    """,
+                    (cat_name,),
+                ).fetchall()
+            finally:
+                conn.close()
+
+            buf = io.BytesIO()
+            added = 0
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+                for idx, r in enumerate(rows, start=1):
+                    orig_file = resolve_original_file(r, originals_root)
+                    if orig_file is not None:
+                        arcname = f"{idx:02d}_{r['file_name']}"
+                        zf.write(orig_file, arcname=arcname)
+                        added += 1
+
+            if added == 0:
+                return text_error(
+                    HTTPStatus.NOT_FOUND,
+                    "No full-size originals found on disk for this category. Run sftp_download_originals.py first.",
+                )
+
+            data = buf.getvalue()
+            safe_cat = re.sub(r"[^A-Za-z0-9._-]+", "_", cat_name).strip("_") or "photos"
+            return HTTPStatus.OK, [
+                ("Content-Type", "application/zip"),
+                ("Content-Disposition", f'attachment; filename="{safe_cat}_photos.zip"'),
+                ("Content-Length", str(len(data))),
+            ], data
+
+        if path.startswith("/download/"):
+            id_str = path[len("/download/"):].strip("/")
+            if not id_str.isdigit():
+                return text_error(HTTPStatus.BAD_REQUEST, "Invalid photo ID")
+            photo_id = int(id_str)
+            conn = open_db(db_path)
+            try:
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
+                orig_col = ", original_path" if "original_path" in cols else ""
+                row = conn.execute(
+                    f"SELECT id, folder_name, file_name{orig_col} FROM photos WHERE id = ?",
+                    (photo_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+            if not row:
+                return text_error(HTTPStatus.NOT_FOUND, "Photo not found")
+            orig_file = resolve_original_file(row, originals_root)
+            if orig_file is None:
+                return text_error(
+                    HTTPStatus.NOT_FOUND,
+                    "Original file not synced locally yet. Run sftp_download_originals.py first.",
+                )
+            ctype, _ = mimetypes.guess_type(str(orig_file))
+            data = orig_file.read_bytes()
+            safe_name = re.sub(r'["\\\r\n]+', "_", row["file_name"])
+            qs = urllib.parse.parse_qs(query)
+            disp = "inline" if qs.get("inline", ["0"])[0] == "1" else "attachment"
+            return HTTPStatus.OK, [
+                ("Content-Type", ctype or "application/octet-stream"),
+                ("Content-Disposition", f'{disp}; filename="{safe_name}"'),
+                ("Content-Length", str(len(data))),
+            ], data
+
         if path.startswith("/thumb/"):
             id_str = path[len("/thumb/"):].strip("/")
             if not id_str.isdigit():
@@ -2994,6 +3325,81 @@ def dispatch_request(
                 conn.close()
             return json_response(HTTPStatus.OK, {"name": name, "categories": cats})
 
+        if len(parts) == 4 and parts[0] == "api" and parts[1] == "photo" and parts[3] == "crop" and parts[2].isdigit():
+            if Image is None:
+                return json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Pillow (PIL) is required on server for cropping"})
+            photo_id = int(parts[2])
+            try:
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+                fx = max(0.0, min(1.0, float(payload["x"])))
+                fy = max(0.0, min(1.0, float(payload["y"])))
+                fw = max(0.01, min(1.0 - fx, float(payload["w"])))
+                fh = max(0.01, min(1.0 - fy, float(payload["h"])))
+            except Exception:
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid crop coordinates"})
+
+            conn = open_db(db_path)
+            try:
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
+                orig_col = ", original_path" if "original_path" in cols else ""
+                row = conn.execute(
+                    f"SELECT id, folder_name, file_name, thumb_path{orig_col} FROM photos WHERE id = ?",
+                    (photo_id,),
+                ).fetchone()
+                if not row:
+                    return json_response(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+
+                target_file = resolve_original_file(row, originals_root)
+                thumb_file: Optional[Path] = None
+                if row["thumb_path"]:
+                    rel_t = resolve_rel_thumb(row["thumb_path"], thumb_root)
+                    if rel_t and thumb_root is not None:
+                        cand_t = (thumb_root / rel_t).resolve()
+                        if cand_t.is_file():
+                            thumb_file = cand_t
+                    elif Path(row["thumb_path"]).is_file():
+                        thumb_file = Path(row["thumb_path"]).resolve()
+
+                src_file = target_file or thumb_file
+                if src_file is None or not src_file.is_file():
+                    return json_response(HTTPStatus.NOT_FOUND, {"error": "Image file not found on disk"})
+
+                with Image.open(src_file) as im:
+                    im = ImageOps.exif_transpose(im)
+                    w_px, h_px = im.size
+                    left = max(0, min(w_px - 1, int(round(fx * w_px))))
+                    top = max(0, min(h_px - 1, int(round(fy * h_px))))
+                    right = max(left + 1, min(w_px, int(round((fx + fw) * w_px))))
+                    bottom = max(top + 1, min(h_px, int(round((fy + fh) * h_px))))
+                    cropped = im.crop((left, top, right, bottom))
+                    if cropped.mode not in ("RGB", "L"):
+                        cropped = cropped.convert("RGB")
+                    elif cropped.mode == "L":
+                        cropped = cropped.convert("RGB")
+                    new_w, new_h = cropped.size
+                    tmp_out = src_file.with_suffix(".crop.tmp.jpg")
+                    cropped.save(tmp_out, format="JPEG", quality=90, optimize=True)
+                    os.replace(tmp_out, src_file)
+
+                    if thumb_file is not None and thumb_file != src_file:
+                        th = cropped.copy()
+                        resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+                        th.thumbnail((400, 400), resampling)
+                        tmp_th = thumb_file.with_suffix(".crop.tmp.jpg")
+                        th.save(tmp_th, format="JPEG", quality=85, optimize=True)
+                        os.replace(tmp_th, thumb_file)
+
+                res_str = f"{new_w}x{new_h}"
+                conn.execute(
+                    "UPDATE photos SET width = ?, height = ?, resolution = ? WHERE id = ?",
+                    (new_w, new_h, res_str, photo_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            return json_response(HTTPStatus.OK, {"ok": True, "width": new_w, "height": new_h, "resolution": res_str})
+
         if len(parts) == 4 and parts[0] == "api" and parts[1] == "photo" and parts[3] == "category" and parts[2].isdigit():
             photo_id = int(parts[2])
             try:
@@ -3076,6 +3482,7 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
     db_path: Path
     thumb_root: Optional[Path]
     thumb_url_prefix: str = ""
+    originals_root: Optional[Path] = None
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -3094,6 +3501,7 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             thumb_root=self.thumb_root,
             base_path="",
             thumb_url_prefix=self.thumb_url_prefix,
+            originals_root=self.originals_root,
         )
         self.send_response(status)
         for k, v in headers:
@@ -3108,7 +3516,11 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
         self._handle("POST")
 
 
-def resolve_db_and_thumbs(db_arg: Optional[str] = None, thumb_arg: Optional[str] = None) -> Tuple[Path, Optional[Path]]:
+def resolve_db_and_thumbs(
+    db_arg: Optional[str] = None,
+    thumb_arg: Optional[str] = None,
+    originals_arg: Optional[str] = None,
+) -> Tuple[Path, Optional[Path], Optional[Path]]:
     env_db = os.environ.get("PHOTO_DB_PATH") or os.environ.get("PHOTOS_DB")
     if db_arg:
         db_path = Path(db_arg).resolve()
@@ -3127,11 +3539,23 @@ def resolve_db_and_thumbs(db_arg: Optional[str] = None, thumb_arg: Optional[str]
     else:
         thumb_root = (db_path.parent / "thumbnails").resolve()
 
-    return db_path, (thumb_root if thumb_root.exists() else None)
+    env_orig = os.environ.get("PHOTO_ORIGINALS_ROOT")
+    if originals_arg:
+        orig_root = Path(originals_arg).resolve()
+    elif env_orig:
+        orig_root = Path(env_orig).resolve()
+    else:
+        orig_root = (db_path.parent / "originals").resolve()
+
+    return (
+        db_path,
+        (thumb_root if thumb_root.exists() else None),
+        (orig_root if orig_root.exists() else None),
+    )
 
 
 def run_cgi() -> int:
-    db_path, thumb_root = resolve_db_and_thumbs()
+    db_path, thumb_root, originals_root = resolve_db_and_thumbs()
     if not db_path.is_file():
         status, headers, body = text_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Database not found: {db_path}")
     else:
@@ -3153,6 +3577,7 @@ def run_cgi() -> int:
             thumb_root=thumb_root,
             base_path=base_path,
             thumb_url_prefix=thumb_url_prefix,
+            originals_root=originals_root,
         )
 
     reason = HTTPStatus(status).phrase if isinstance(status, int) else "OK"
@@ -3177,6 +3602,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"Bind address (default: {DEFAULT_HOST})")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"HTTP port (default: {DEFAULT_PORT})")
     parser.add_argument("--thumb-url-prefix", default=None, help="Optional static URL prefix for thumbnails (e.g. /photos)")
+    parser.add_argument("--originals-root", default=None, help="Optional root directory for full-size originals (default: <db-dir>/originals)")
     parser.add_argument("--cgi", action="store_true", help="Run as a single-request CGI script")
     return parser.parse_args(argv)
 
@@ -3189,7 +3615,7 @@ def main(argv=None) -> int:
     if args.cgi:
         return run_cgi()
 
-    db_path, thumb_root = resolve_db_and_thumbs(args.db, args.thumb_root)
+    db_path, thumb_root, originals_root = resolve_db_and_thumbs(args.db, args.thumb_root, args.originals_root)
     if not db_path.is_file():
         print(f"Database not found: {db_path}", file=sys.stderr)
         return 1
@@ -3199,6 +3625,7 @@ def main(argv=None) -> int:
 
     BoundHandler.db_path = db_path
     BoundHandler.thumb_root = thumb_root
+    BoundHandler.originals_root = originals_root
     BoundHandler.thumb_url_prefix = (
         args.thumb_url_prefix or os.environ.get("PHOTO_THUMB_URL_PREFIX", "")
     ).strip()
