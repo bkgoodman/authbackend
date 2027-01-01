@@ -17,6 +17,7 @@ import argparse
 import getpass
 import os
 import posixpath
+import shutil
 import signal
 import sqlite3
 import sys
@@ -180,7 +181,28 @@ def parse_args(argv=None) -> argparse.Namespace:
         default=DEFAULT_QUALITY,
         help=f"JPEG quality when resizing (default: {DEFAULT_QUALITY})",
     )
+    parser.add_argument(
+        "--owner",
+        default="www-data:www-data",
+        help="Set file/dir owner as user[:group] (default: www-data:www-data; pass '' to skip)",
+    )
     return parser.parse_args(argv)
+
+
+def apply_owner(path: Path, owner_spec: str, warn_state: Dict[str, bool]) -> None:
+    spec = (owner_spec or "").strip()
+    if not spec:
+        return
+    if ":" in spec:
+        user, group = spec.split(":", 1)
+    else:
+        user, group = spec, spec
+    try:
+        shutil.chown(path, user=user or None, group=group or None)
+    except (PermissionError, LookupError) as exc:
+        if not warn_state["warned"]:
+            print(f"[Warn] Could not chown to {spec} ({exc}); run with sudo/root if Apache needs write access.", file=sys.stderr)
+            warn_state["warned"] = True
 
 
 def resize_for_web(src_path: Path, dest_path: Path, max_size: int, quality: int) -> None:
@@ -208,9 +230,12 @@ def sync_originals(
     stop_flag: Dict[str, bool],
     max_size: int = DEFAULT_MAX_SIZE,
     quality: int = DEFAULT_QUALITY,
+    owner: str = "www-data:www-data",
 ) -> int:
     ensure_db_columns(conn)
     originals_root.mkdir(parents=True, exist_ok=True)
+    warn_state = {"warned": False}
+    apply_owner(originals_root, owner, warn_state)
 
     clauses = ["is_image = 1", "status = 'done'", "starred >= ?"]
     params = [min_stars]
@@ -265,6 +290,11 @@ def sync_originals(
             break
 
         dest.parent.mkdir(parents=True, exist_ok=True)
+        # Ensure new subdirectories are also owned by www-data
+        cur_dir = dest.parent
+        while cur_dir != originals_root and originals_root in cur_dir.parents:
+            apply_owner(cur_dir, owner, warn_state)
+            cur_dir = cur_dir.parent
         tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
 
         try:
@@ -287,6 +317,7 @@ def sync_originals(
 
             if row["remote_mtime"] is not None:
                 os.utime(dest, (row["remote_mtime"], row["remote_mtime"]))
+            apply_owner(dest, owner, warn_state)
 
             conn.execute(
                 "UPDATE photos SET original_path = ?, original_synced_at = ? WHERE id = ?",
@@ -370,6 +401,7 @@ def main(argv=None) -> int:
             stop_flag=stop_flag,
             max_size=args.max_size,
             quality=args.quality,
+            owner=args.owner,
         )
     finally:
         sftp_wrapper.close()
