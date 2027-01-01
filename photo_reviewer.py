@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.11"
+GUI_VERSION = "v1.12"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -2566,6 +2566,23 @@ def render_html(template: str, base_path: str = "") -> bytes:
     return out.encode("utf-8")
 
 
+def build_thumb_url(
+    photo_id: int,
+    thumb_path_str: Optional[str],
+    thumb_root: Optional[Path],
+    base_path: str = "",
+    thumb_url_prefix: str = "",
+) -> str:
+    if thumb_url_prefix and thumb_path_str and thumb_root is not None:
+        try:
+            rel = Path(thumb_path_str).resolve().relative_to(thumb_root.resolve()).as_posix()
+            encoded = urllib.parse.quote(rel, safe="/")
+            return f"{thumb_url_prefix.rstrip('/')}/{encoded}"
+        except Exception:
+            pass
+    return f"{base_path}/thumb/{photo_id}"
+
+
 def query_photos(
     conn: sqlite3.Connection,
     filter_mode: str,
@@ -2573,6 +2590,8 @@ def query_photos(
     limit: int,
     index: Optional[int] = None,
     base_path: str = "",
+    thumb_root: Optional[Path] = None,
+    thumb_url_prefix: str = "",
 ) -> Dict[str, Any]:
     base_clauses = ["is_image = 1", "status = 'done'"]
 
@@ -2613,7 +2632,7 @@ def query_photos(
 
     rows = conn.execute(
         f"""
-        SELECT id, folder_name, file_name, file_size, resolution, starred, category
+        SELECT id, folder_name, file_name, file_size, resolution, starred, category, thumb_path
         FROM photos
         WHERE {base_where} AND id > ?
         ORDER BY id ASC
@@ -2634,7 +2653,7 @@ def query_photos(
             "resolution": r["resolution"],
             "starred": r["starred"],
             "category": r["category"],
-            "thumb_url": f"{base_path}/thumb/{r['id']}",
+            "thumb_url": build_thumb_url(r["id"], r["thumb_path"], thumb_root, base_path, thumb_url_prefix),
         }
         for r in page_rows
     ]
@@ -2708,6 +2727,7 @@ def dispatch_request(
     db_path: Path,
     thumb_root: Optional[Path],
     base_path: str = "",
+    thumb_url_prefix: str = "",
 ) -> Tuple[int, List[Tuple[str, str]], bytes]:
     if not path:
         path = "/"
@@ -2754,7 +2774,7 @@ def dispatch_request(
             try:
                 rows = conn.execute(
                     """
-                    SELECT id, folder_name, file_name, file_size, resolution, starred, category, rank_order
+                    SELECT id, folder_name, file_name, file_size, resolution, starred, category, rank_order, thumb_path
                     FROM photos
                     WHERE is_image = 1 AND status = 'done' AND starred >= 1 AND category = ?
                     ORDER BY COALESCE(rank_order, 999999999) ASC, starred DESC, id ASC
@@ -2771,7 +2791,7 @@ def dispatch_request(
                         "starred": r["starred"],
                         "category": r["category"],
                         "rank_order": r["rank_order"],
-                        "thumb_url": f"{base_path}/thumb/{r['id']}",
+                        "thumb_url": build_thumb_url(r["id"], r["thumb_path"], thumb_root, base_path, thumb_url_prefix),
                     }
                     for r in rows
                 ]
@@ -2832,7 +2852,16 @@ def dispatch_request(
 
             conn = open_db(db_path)
             try:
-                data = query_photos(conn, filter_mode, after_id, limit, index=index, base_path=base_path)
+                data = query_photos(
+                    conn,
+                    filter_mode,
+                    after_id,
+                    limit,
+                    index=index,
+                    base_path=base_path,
+                    thumb_root=thumb_root,
+                    thumb_url_prefix=thumb_url_prefix,
+                )
             finally:
                 conn.close()
             return json_response(HTTPStatus.OK, data)
@@ -3024,6 +3053,7 @@ def dispatch_request(
 class PhotoReviewerHandler(BaseHTTPRequestHandler):
     db_path: Path
     thumb_root: Optional[Path]
+    thumb_url_prefix: str = ""
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -3041,6 +3071,7 @@ class PhotoReviewerHandler(BaseHTTPRequestHandler):
             db_path=self.db_path,
             thumb_root=self.thumb_root,
             base_path="",
+            thumb_url_prefix=self.thumb_url_prefix,
         )
         self.send_response(status)
         for k, v in headers:
@@ -3087,6 +3118,7 @@ def run_cgi() -> int:
         query = os.environ.get("QUERY_STRING", "")
         raw_cookie = os.environ.get("HTTP_COOKIE", "")
         base_path = os.environ.get("SCRIPT_NAME", "").rstrip("/")
+        thumb_url_prefix = os.environ.get("PHOTO_THUMB_URL_PREFIX", "").strip()
         length = int(os.environ.get("CONTENT_LENGTH", "0") or 0)
         body_bytes = sys.stdin.buffer.read(min(length, 65536)) if length > 0 and method == "POST" else b""
         status, headers, body = dispatch_request(
@@ -3098,6 +3130,7 @@ def run_cgi() -> int:
             db_path=db_path,
             thumb_root=thumb_root,
             base_path=base_path,
+            thumb_url_prefix=thumb_url_prefix,
         )
 
     reason = HTTPStatus(status).phrase if isinstance(status, int) else "OK"
@@ -3121,6 +3154,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"Bind address (default: {DEFAULT_HOST})")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"HTTP port (default: {DEFAULT_PORT})")
+    parser.add_argument("--thumb-url-prefix", default=None, help="Optional static URL prefix for thumbnails (e.g. /photos)")
     parser.add_argument("--cgi", action="store_true", help="Run as a single-request CGI script")
     return parser.parse_args(argv)
 
@@ -3143,6 +3177,9 @@ def main(argv=None) -> int:
 
     BoundHandler.db_path = db_path
     BoundHandler.thumb_root = thumb_root
+    BoundHandler.thumb_url_prefix = (
+        args.thumb_url_prefix or os.environ.get("PHOTO_THUMB_URL_PREFIX", "")
+    ).strip()
 
     server = ThreadingHTTPServer((args.host, args.port), BoundHandler)
     print(f"Photo Reviewer running at http://{args.host}:{args.port}/")
