@@ -1230,6 +1230,11 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
         prefetchBadge.textContent = "Prefetch: end";
         prefetchBadge.classList.add("ready");
       }
+
+      catSearch.value = "";
+      state.digitBuffer = "";
+      keyBufferEl.textContent = "Keys: __";
+      catSearch.focus();
     }
 
     async function loadPhoto(afterId, persist = true) {
@@ -1298,22 +1303,70 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       }
     });
 
-    catSearch.addEventListener("input", renderCategories);
+    function handleDigitKey(digit) {
+      if (state.digitTimer) clearTimeout(state.digitTimer);
+      state.digitBuffer += digit;
+      keyBufferEl.textContent = `Keys: ${state.digitBuffer.padEnd(2, "_")}`;
+      if (state.digitBuffer.length >= 2) {
+        const num = parseInt(state.digitBuffer.slice(0, 2), 10);
+        state.digitBuffer = "";
+        setTimeout(() => { keyBufferEl.textContent = "Keys: __"; }, 350);
+        if (num === 0) {
+          assignCategory(null);
+        } else if (num >= 1 && num <= state.categories.length) {
+          assignCategory(state.categories[num - 1].name);
+        }
+        catSearch.value = "";
+        renderCategories();
+        return true;
+      } else {
+        state.digitTimer = setTimeout(() => {
+          state.digitBuffer = "";
+          keyBufferEl.textContent = "Keys: __";
+        }, 1200);
+        return false;
+      }
+    }
+
+    catSearch.addEventListener("input", () => {
+      if (!/^[0-9]*$/.test(catSearch.value)) {
+        state.digitBuffer = "";
+        keyBufferEl.textContent = "Keys: __";
+      }
+      renderCategories();
+    });
     catSearch.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
         const q = catSearch.value.trim().toLowerCase();
-        const match = state.categories.find((c) => !q || c.name.toLowerCase().includes(q));
+        if (!q) {
+          goNext();
+          return;
+        }
+        const match = state.categories.find((c) => c.name.toLowerCase().includes(q));
         if (match) {
           assignCategory(match.name);
           catSearch.value = "";
-          catSearch.blur();
+          state.digitBuffer = "";
+          keyBufferEl.textContent = "Keys: __";
           renderCategories();
         }
       } else if (e.key === "Escape") {
         catSearch.value = "";
-        catSearch.blur();
+        state.digitBuffer = "";
+        keyBufferEl.textContent = "Keys: __";
         renderCategories();
+      } else if (e.key === "ArrowRight" && catSearch.value === "") {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === "ArrowLeft" && catSearch.value === "") {
+        e.preventDefault();
+        goPrev();
+      } else if (/^[0-9]$/.test(e.key) && /^[0-9]?$/.test(catSearch.value)) {
+        const completed = handleDigitKey(e.key);
+        if (completed) {
+          e.preventDefault();
+        }
       }
     });
 
@@ -1343,24 +1396,7 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       }
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
-        if (state.digitTimer) clearTimeout(state.digitTimer);
-        state.digitBuffer += e.key;
-        keyBufferEl.textContent = `Keys: ${state.digitBuffer.padEnd(2, "_")}`;
-        if (state.digitBuffer.length >= 2) {
-          const num = parseInt(state.digitBuffer.slice(0, 2), 10);
-          state.digitBuffer = "";
-          setTimeout(() => { keyBufferEl.textContent = "Keys: __"; }, 350);
-          if (num === 0) {
-            assignCategory(null);
-          } else if (num >= 1 && num <= state.categories.length) {
-            assignCategory(state.categories[num - 1].name);
-          }
-        } else {
-          state.digitTimer = setTimeout(() => {
-            state.digitBuffer = "";
-            keyBufferEl.textContent = "Keys: __";
-          }, 1200);
-        }
+        handleDigitKey(e.key);
       }
     });
 
