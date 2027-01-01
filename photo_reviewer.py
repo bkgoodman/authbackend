@@ -918,30 +918,23 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       gap: 8px;
       align-items: center;
     }
-    .recent-bar {
+    .recent-section {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
+      flex-direction: column;
       gap: 6px;
-      min-height: 28px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
     }
-    .recent-label {
-      font-size: 11.5px;
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
       color: var(--muted);
     }
-    .recent-btn {
-      padding: 4px 9px;
-      font-size: 12px;
-      border-radius: 999px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-    .recent-btn.active {
-      background: var(--green-bg);
-      border-color: var(--green);
-      color: #fff;
-      font-weight: 600;
+    .recent-grid {
+      flex: 0 0 auto;
+      overflow: visible;
     }
     .cat-tools input[type="text"] {
       flex: 1;
@@ -1057,13 +1050,15 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     </section>
 
     <section class="cat-pane">
-      <div class="recent-bar" id="recentBar">
-        <span class="recent-label">Recent:</span>
-      </div>
       <div class="cat-tools">
         <input type="text" id="catSearch" placeholder="Type / to filter categories...">
         <span class="key-buffer" id="keyBuffer">Keys: __</span>
       </div>
+      <div class="recent-section" id="recentSection" style="display:none;">
+        <div class="section-label">Recently Used</div>
+        <div class="cat-grid recent-grid" id="recentBar"></div>
+      </div>
+      <div class="section-label">All Categories</div>
       <div class="cat-grid" id="catGrid"></div>
       <form class="new-cat-form" id="newCatForm">
         <input type="text" id="newCatInput" placeholder="New category name...">
@@ -1107,6 +1102,7 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     const currentCatPill = document.getElementById("currentCatPill");
     const clearCatBtn = document.getElementById("clearCatBtn");
     const catSearch = document.getElementById("catSearch");
+    const recentSection = document.getElementById("recentSection");
     const recentBar = document.getElementById("recentBar");
     const keyBufferEl = document.getElementById("keyBuffer");
     const autoNextChk = document.getElementById("autoNextChk");
@@ -1187,6 +1183,25 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       });
     }
 
+    function buildCatButton(cat, idx, activeCat) {
+      const num = String(idx + 1).padStart(2, "0");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cat-btn" + (activeCat === cat.name ? " active" : "");
+
+      const numSpan = document.createElement("span");
+      numSpan.className = "cat-num";
+      numSpan.textContent = num;
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = cat.name;
+
+      btn.appendChild(numSpan);
+      btn.appendChild(nameSpan);
+      btn.addEventListener("click", () => assignCategory(cat.name, autoNextChk.checked));
+      return btn;
+    }
+
     function renderCategories() {
       const q = catSearch.value.trim().toLowerCase();
       const activeCat = state.currentItem ? state.currentItem.category : null;
@@ -1194,48 +1209,28 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
 
       state.categories.forEach((cat, idx) => {
         if (q && !cat.name.toLowerCase().includes(q)) return;
-        const num = String(idx + 1).padStart(2, "0");
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "cat-btn" + (activeCat === cat.name ? " active" : "");
-
-        const numSpan = document.createElement("span");
-        numSpan.className = "cat-num";
-        numSpan.textContent = num;
-
-        const nameSpan = document.createElement("span");
-        nameSpan.textContent = cat.name;
-
-        btn.appendChild(numSpan);
-        btn.appendChild(nameSpan);
-        btn.addEventListener("click", () => assignCategory(cat.name, autoNextChk.checked));
-        catGrid.appendChild(btn);
+        catGrid.appendChild(buildCatButton(cat, idx, activeCat));
       });
     }
 
     function renderRecent() {
       const activeCat = state.currentItem ? state.currentItem.category : null;
       recentBar.replaceChildren();
-      const label = document.createElement("span");
-      label.className = "recent-label";
-      label.textContent = "Recent:";
-      recentBar.appendChild(label);
 
-      if (!state.recentCats.length) {
-        const empty = document.createElement("span");
-        empty.className = "recent-label";
-        empty.textContent = "—";
-        recentBar.appendChild(empty);
+      const recentSet = new Set(state.recentCats);
+      const ordered = [];
+      state.categories.forEach((cat, idx) => {
+        if (recentSet.has(cat.name)) ordered.push({ cat, idx });
+      });
+
+      if (!ordered.length) {
+        recentSection.style.display = "none";
         return;
       }
 
-      for (const name of state.recentCats) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "recent-btn" + (activeCat === name ? " active" : "");
-        btn.textContent = name;
-        btn.addEventListener("click", () => assignCategory(name, autoNextChk.checked));
-        recentBar.appendChild(btn);
+      recentSection.style.display = "flex";
+      for (const { cat, idx } of ordered) {
+        recentBar.appendChild(buildCatButton(cat, idx, activeCat));
       }
     }
 
