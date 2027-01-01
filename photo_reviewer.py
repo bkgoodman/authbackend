@@ -36,7 +36,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.12"
+GUI_VERSION = "v1.13"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -2566,6 +2566,23 @@ def render_html(template: str, base_path: str = "") -> bytes:
     return out.encode("utf-8")
 
 
+def resolve_rel_thumb(thumb_path_str: Optional[str], thumb_root: Optional[Path]) -> Optional[str]:
+    if not thumb_path_str:
+        return None
+    if thumb_root is not None:
+        try:
+            return Path(thumb_path_str).resolve().relative_to(thumb_root.resolve()).as_posix()
+        except Exception:
+            pass
+    norm = thumb_path_str.replace("\\", "/")
+    marker = "/thumbnails/"
+    if marker in norm:
+        rel = norm.split(marker, 1)[1].lstrip("/")
+        if ".." not in Path(rel).parts:
+            return rel
+    return None
+
+
 def build_thumb_url(
     photo_id: int,
     thumb_path_str: Optional[str],
@@ -2573,13 +2590,11 @@ def build_thumb_url(
     base_path: str = "",
     thumb_url_prefix: str = "",
 ) -> str:
-    if thumb_url_prefix and thumb_path_str and thumb_root is not None:
-        try:
-            rel = Path(thumb_path_str).resolve().relative_to(thumb_root.resolve()).as_posix()
+    if thumb_url_prefix:
+        rel = resolve_rel_thumb(thumb_path_str, thumb_root)
+        if rel:
             encoded = urllib.parse.quote(rel, safe="/")
             return f"{thumb_url_prefix.rstrip('/')}/{encoded}"
-        except Exception:
-            pass
     return f"{base_path}/thumb/{photo_id}"
 
 
@@ -2889,7 +2904,14 @@ def dispatch_request(
                 try:
                     thumb_path.relative_to(thumb_root.resolve())
                 except ValueError:
-                    return text_error(HTTPStatus.FORBIDDEN, "Invalid thumbnail path")
+                    rel = resolve_rel_thumb(row["thumb_path"], thumb_root)
+                    if not rel:
+                        return text_error(HTTPStatus.FORBIDDEN, "Invalid thumbnail path")
+                    thumb_path = (thumb_root / rel).resolve()
+                    try:
+                        thumb_path.relative_to(thumb_root.resolve())
+                    except ValueError:
+                        return text_error(HTTPStatus.FORBIDDEN, "Invalid thumbnail path")
 
             if not thumb_path.is_file():
                 return text_error(HTTPStatus.NOT_FOUND, "Thumbnail file missing on disk")
