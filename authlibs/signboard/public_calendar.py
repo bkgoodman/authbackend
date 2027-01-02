@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime
 import json
 import logging
@@ -386,17 +387,32 @@ def ai_curate_calendar_events(all_events, window_start, window_end):
     if has_app_context() and "globalConfig" in current_app.config:
         api_key = current_app.config["globalConfig"].Config.get("GoogleAI", "token", fallback="")
 
-    client = genai.Client(api_key=api_key) if api_key else None
-    if not client:
+    if not api_key:
         logger.warning("GoogleAI token not configured; using fallback public calendar curation")
+        curated = []
+        for week_idx in sorted(week_buckets.keys()):
+            curated.extend(_fallback_curate_week(week_buckets[week_idx], local_start, local_end))
+        curated.sort(key=lambda e: (e["date"], e["start"] or "99:99", e["title"].lower()))
+        return curated
+
+    def _run_week(bucket):
+        week_client = genai.Client(api_key=api_key)
+        return _curate_week_with_ai(week_client, bucket, local_start, local_end)
 
     curated = []
-    for week_idx in sorted(week_buckets.keys()):
-        bucket = week_buckets[week_idx]
-        if client:
-            curated.extend(_curate_week_with_ai(client, bucket, local_start, local_end))
-        else:
-            curated.extend(_fallback_curate_week(bucket, local_start, local_end))
+    max_workers = min(len(week_buckets), 5)
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {
+            executor.submit(_run_week, week_buckets[week_idx]): week_idx
+            for week_idx in sorted(week_buckets.keys())
+        }
+        for future in as_completed(futures):
+            week_idx = futures[future]
+            try:
+                curated.extend(future.result())
+            except Exception as exc:
+                logger.error("Weekly AI curation worker failed for week %s: %s", week_idx, exc)
+                curated.extend(_fallback_curate_week(week_buckets[week_idx], local_start, local_end))
 
     curated.sort(key=lambda e: (e["date"], e["start"] or "99:99", e["title"].lower()))
     return curated

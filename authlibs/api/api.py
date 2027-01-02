@@ -18,6 +18,7 @@ import stripe
 import base64
 import random,string
 import tempfile
+import threading
 import subprocess
 import datetime
 import hashlib
@@ -984,10 +985,10 @@ def api_cron_nightly():
   except Exception as exc:
     logger.error("Error in nightly banner events refresh: %s", exc)
   try:
-    cal_payload, _ = refresh_public_calendar()
-    logger.info("Nightly public calendar cache refreshed (%d events)", len(cal_payload.get('events', [])))
+    started = _start_public_calendar_refresh_async(current_app._get_current_object())
+    logger.info("Nightly public calendar refresh %s", "started in background" if started else "already running")
   except Exception as exc:
-    logger.error("Error in nightly public calendar refresh: %s", exc)
+    logger.error("Error triggering nightly public calendar refresh: %s", exc)
   authutil.kick_backend()
   logger.info("Nightly CRON finished")
   return (json_dump({'status':'ok'}), 200, {'Content-type': 'text/plain'})
@@ -1016,32 +1017,70 @@ def api_cron_banner_events():
       {'Content-type': 'application/json'}
     )
 
+_public_calendar_refresh_lock = threading.Lock()
+
+
+def _start_public_calendar_refresh_async(app):
+  """Kick off public calendar refresh in a daemon thread; returns False if already running."""
+  if not _public_calendar_refresh_lock.acquire(blocking=False):
+    return False
+
+  def _worker():
+    try:
+      with app.app_context():
+        payload, _ = refresh_public_calendar()
+        logger.info("Background public calendar refresh finished (%d events)", len(payload.get('events', [])))
+    except Exception as exc:
+      logger.error("Background public calendar refresh failed: %s", exc)
+    finally:
+      _public_calendar_refresh_lock.release()
+
+  t = threading.Thread(target=_worker, name="public-calendar-refresh", daemon=True)
+  t.start()
+  return True
+
+
 @blueprint.route('/cron/public_calendar', methods=['GET', 'POST'])
 @api_only
 def api_cron_public_calendar():
-  logger.info("Public calendar refresh started")
-  try:
-    payload, _ = refresh_public_calendar()
-    count = len(payload.get('events', []))
-    logger.info("Public calendar refresh finished (%d events)", count)
+  if request.args.get('sync') in ('1', 'true', 'yes'):
+    logger.info("Public calendar synchronous refresh started")
+    try:
+      payload, _ = refresh_public_calendar()
+      count = len(payload.get('events', []))
+      logger.info("Public calendar synchronous refresh finished (%d events)", count)
+      return (
+        json_dump({
+          'status': 'ok',
+          'count': count,
+          'week_start': payload.get('week_start'),
+          'week_end': payload.get('week_end'),
+          'updated_at': payload.get('updated_at'),
+        }),
+        200,
+        {'Content-type': 'application/json'}
+      )
+    except Exception as exc:
+      logger.error("Public calendar refresh failed: %s", exc)
+      return (
+        json_dump({'status': 'error', 'reason': 'Public calendar refresh failed'}),
+        500,
+        {'Content-type': 'application/json'}
+      )
+
+  started = _start_public_calendar_refresh_async(current_app._get_current_object())
+  if not started:
     return (
-      json_dump({
-        'status': 'ok',
-        'count': count,
-        'week_start': payload.get('week_start'),
-        'week_end': payload.get('week_end'),
-        'updated_at': payload.get('updated_at'),
-      }),
-      200,
+      json_dump({'status': 'already_running'}),
+      202,
       {'Content-type': 'application/json'}
     )
-  except Exception as exc:
-    logger.error("Public calendar refresh failed: %s", exc)
-    return (
-      json_dump({'status': 'error', 'reason': 'Public calendar refresh failed'}),
-      500,
-      {'Content-type': 'application/json'}
-    )
+  logger.info("Public calendar background refresh started")
+  return (
+    json_dump({'status': 'started'}),
+    202,
+    {'Content-type': 'application/json'}
+  )
 
 @blueprint.route('/cron/weekly_notices', methods=['GET'])
 @api_only

@@ -1,0 +1,12 @@
+<iframe id="makeit-public-calendar" src="https://<your-host>/api/v1/public_calendar/embed"
+    style="width:100%; min-height:760px; border:0; overflow:hidden;" loading="lazy"
+    title="MakeIt Labs Upcoming Events Calendar">
+</iframe>
+<script>
+    window.addEventListener("message", function (e) {
+        if (e.data && e.data.type === "makeit-calendar-resize" && e.data.height) {
+            var f = document.getElementById("makeit-public-calendar");
+            if (f) f.style.height = (e.data.height + 16) + "px";
+        }
+    });
+</script>
