@@ -45,7 +45,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.15"
+GUI_VERSION = "v1.18"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -340,12 +340,22 @@ HTML_PAGE = """<!DOCTYPE html>
         Filter:
         <select id="filterSelect">
           <option value="zero" selected>0 Stars (Unreviewed)</option>
+          <option value="one_star">1 Star Only (Curate)</option>
           <option value="starred">1+ Stars</option>
           <option value="two_plus">2+ Stars</option>
           <option value="rejected">-1 (Rejected)</option>
           <option value="all">All Photos</option>
         </select>
       </label>
+      <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; color:var(--muted); cursor:pointer;" title="Show only photos without a category">
+        <input type="checkbox" id="uncatOnlyChk">
+        Uncategorized only
+      </label>
+      <form class="goto-wrap" id="searchForm">
+        <input type="text" id="searchInput" placeholder="Search name/path..." title="Filter by filename or folder path" style="width:155px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;">
+        <button type="submit">Find</button>
+        <button type="button" id="searchClearBtn" title="Clear search">✕</button>
+      </form>
       <label class="stats">
         Per page:
         <select id="pageSizeSelect">
@@ -362,6 +372,7 @@ HTML_PAGE = """<!DOCTYPE html>
       </form>
       <span class="prefetch-badge" id="prefetchBadge">Prefetch: idle</span>
       <button id="markReviewedBtn" title="Demote all 0-star photos to -1 so future imports stand out at 0 stars">Mark All 0★ → -1</button>
+      <button id="promoteAllBtn" title="Promote all 1-star photos to 2 stars">Promote All 1★ → 2★</button>
       <a href="/categorize" style="text-decoration:none;"><button type="button" title="Categorize starred photos">Categorize Starred →</button></a>
       <a href="/rank" style="text-decoration:none;"><button type="button" title="Rank photos within categories">Rank Categories →</button></a>
       <button id="restartBtn" title="Back to start of current filter">Restart</button>
@@ -382,6 +393,8 @@ HTML_PAGE = """<!DOCTYPE html>
   <script>
     const state = {
       filter: "zero",
+      uncatOnly: false,
+      search: "",
       pageSize: 20,
       historyStack: [0], // stack of after_id cursors for Prev
       currentAfterId: 0,
@@ -399,7 +412,12 @@ HTML_PAGE = """<!DOCTYPE html>
     const nextBtn = document.getElementById("nextBtn");
     const restartBtn = document.getElementById("restartBtn");
     const markReviewedBtn = document.getElementById("markReviewedBtn");
+    const promoteAllBtn = document.getElementById("promoteAllBtn");
     const filterSelect = document.getElementById("filterSelect");
+    const uncatOnlyChk = document.getElementById("uncatOnlyChk");
+    const searchForm = document.getElementById("searchForm");
+    const searchInput = document.getElementById("searchInput");
+    const searchClearBtn = document.getElementById("searchClearBtn");
     const pageSizeSelect = document.getElementById("pageSizeSelect");
     const gotoForm = document.getElementById("gotoForm");
     const gotoInput = document.getElementById("gotoInput");
@@ -409,6 +427,8 @@ HTML_PAGE = """<!DOCTYPE html>
         filter: state.filter,
         limit: String(state.pageSize),
       });
+      if (state.uncatOnly) params.set("uncat", "1");
+      if (state.search) params.set("q", state.search);
       if (index !== null && index >= 1) {
         params.set("index", String(index));
       } else {
@@ -545,7 +565,9 @@ HTML_PAGE = """<!DOCTYPE html>
 
       if (!data.items || data.items.length === 0) {
         emptyEl.style.display = "block";
-        emptyEl.textContent = "No photos match this filter (or you reached the end). Click Restart to return to the start.";
+        emptyEl.textContent = state.uncatOnly
+          ? "That's all! All matching photos are already categorized."
+          : "No photos match this filter (or you reached the end). Click Restart to return to the start.";
         nextBtn.disabled = true;
         prevBtn.disabled = state.historyStack.length <= 1;
         state.prefetched = null;
@@ -632,6 +654,8 @@ HTML_PAGE = """<!DOCTYPE html>
     function saveState() {
       const payload = {
         filter: state.filter,
+        uncat_only: state.uncatOnly,
+        search: state.search,
         page_size: state.pageSize,
         after_id: state.currentAfterId,
         history_stack: state.historyStack.slice(-50),
@@ -713,9 +737,40 @@ HTML_PAGE = """<!DOCTYPE html>
       }
     });
 
+    promoteAllBtn.addEventListener("click", async () => {
+      if (!confirm("Promote all current 1-star photos to 2-star?")) {
+        return;
+      }
+      const res = await fetch("/api/promote_1_to_2", { method: "POST" });
+      if (res.ok) {
+        const out = await res.json();
+        alert(`Promoted ${out.updated} photos from 1★ to 2★.`);
+        restart();
+      }
+    });
+
     filterSelect.addEventListener("change", () => {
       state.filter = filterSelect.value;
       restart();
+    });
+
+    uncatOnlyChk.addEventListener("change", () => {
+      state.uncatOnly = uncatOnlyChk.checked;
+      restart();
+    });
+
+    searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.search = searchInput.value.trim();
+      restart();
+    });
+
+    searchClearBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      if (state.search !== "") {
+        state.search = "";
+        restart();
+      }
     });
 
     pageSizeSelect.addEventListener("change", () => {
@@ -742,6 +797,14 @@ HTML_PAGE = """<!DOCTYPE html>
           if (saved.filter) {
             state.filter = saved.filter;
             filterSelect.value = saved.filter;
+          }
+          if (typeof saved.uncat_only === "boolean") {
+            state.uncatOnly = saved.uncat_only;
+            uncatOnlyChk.checked = saved.uncat_only;
+          }
+          if (typeof saved.search === "string") {
+            state.search = saved.search;
+            searchInput.value = saved.search;
           }
           if (saved.page_size) {
             state.pageSize = Number(saved.page_size);
@@ -1313,7 +1376,10 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
       if (!data.items || data.items.length === 0) {
         state.currentItem = null;
         positionEl.textContent = `Photo 0 of ${data.total_matching || 0}`;
-        imgBox.innerHTML = '<span style="color:var(--muted);">No starred photos match this filter.</span>';
+        const emptyMsg = state.filter === "starred_uncat"
+          ? "That's all! All starred photos are already categorized."
+          : "No starred photos match this filter.";
+        imgBox.innerHTML = `<span style="color:var(--muted);">${emptyMsg}</span>`;
         photoTitle.textContent = "—";
         photoMeta.textContent = "—";
         updateCategoryDisplay(null);
@@ -1529,6 +1595,25 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     filterSelect.addEventListener("change", () => {
       state.filter = filterSelect.value;
       restart();
+    });
+
+    uncatOnlyChk.addEventListener("change", () => {
+      state.uncatOnly = uncatOnlyChk.checked;
+      restart();
+    });
+
+    searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.search = searchInput.value.trim();
+      restart();
+    });
+
+    searchClearBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      if (state.search !== "") {
+        state.search = "";
+        restart();
+      }
     });
 
     async function init() {
@@ -2490,6 +2575,51 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
       font-size: 11.5px;
       color: var(--muted);
     }
+    .mode-btn {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .mode-btn.active {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+      font-weight: 600;
+    }
+    .rank-card.clickable {
+      cursor: pointer;
+      border-width: 2px;
+    }
+    .rank-card.picked {
+      border-color: var(--accent);
+    }
+    .rank-card.rejected {
+      border-color: #b44b4b;
+      opacity: 0.6;
+    }
+    .cat-pick-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      text-align: left;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .cat-pick-btn:hover { background: var(--card-hover); }
+    .cat-pick-btn.active {
+      border-color: #3fb950;
+      background: rgba(63, 185, 80, 0.16);
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -2498,9 +2628,14 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
       <span>Photos by Category</span>
       <span style="font-size:11px;color:var(--muted);opacity:0.7;">__GUI_VERSION__</span>
     </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="mode-btn active" id="modeByCatBtn">By Category</button>
+      <button type="button" class="mode-btn" id="modeReviewBtn">Review New (0★)</button>
+      <button type="button" class="mode-btn" id="modeCat1Btn">Categorize (1★)</button>
+    </div>
   </header>
 
-  <main>
+  <main id="mainLayout">
     <aside class="sidebar" id="catList"></aside>
     <section class="content">
       <div class="content-header">
@@ -2508,7 +2643,13 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
           <strong id="selectedCatTitle">Select a category</strong>
           <span id="selectedCatCount" style="color:var(--muted);font-size:13px;margin-left:8px;"></span>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <label id="uncat1Wrap" style="display:none;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);cursor:pointer;">
+            <input type="checkbox" id="uncat1Chk" checked>
+            Uncategorized only
+          </label>
+          <button type="button" id="pagePrevBtn" style="display:none;" class="mode-btn">← Prev</button>
+          <button type="button" id="pageNextBtn" style="display:none;" class="mode-btn">Next →</button>
           <a id="downloadZipLink" href="#" style="text-decoration:none;display:none;"><button type="button" style="background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:12.5px;cursor:pointer;">Download Zip</button></a>
           <span id="statusText" style="font-size:12px;color:var(--muted);"></span>
         </div>
@@ -2517,14 +2658,276 @@ VIEWRANK_PAGE = """<!DOCTYPE html>
     </section>
   </main>
 
+  <div id="catModal" style="display:none; position:fixed; inset:0; z-index:60; background:rgba(0,0,0,0.78); align-items:center; justify-content:center; padding:18px;">
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:10px; width:min(640px, 95vw); max-height:88vh; padding:14px; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <strong id="catModalTitle">Categorize Photo</strong>
+        <button type="button" id="catModalCloseBtn" class="mode-btn">Close</button>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <img id="catModalImg" style="width:96px; height:96px; object-fit:contain; background:#0b0d10; border-radius:6px; border:1px solid var(--border);">
+        <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
+          <input type="text" id="catModalSearch" placeholder="Filter categories..." style="background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:13px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="catModalDemote0Btn" class="mode-btn" style="font-size:12px;padding:4px 8px;">Set 0★</button>
+            <button type="button" id="catModalDemoteNegBtn" class="mode-btn" style="font-size:12px;padding:4px 8px;color:#ff8a8a;">Reject (-1★)</button>
+            <button type="button" id="catModalClearBtn" class="mode-btn" style="font-size:12px;padding:4px 8px;">Clear Category</button>
+          </div>
+        </div>
+      </div>
+      <div id="catModalGrid" style="overflow-y:auto; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px;"></div>
+    </div>
+  </div>
+
   <script>
-    const state = { categories: [], selectedCategory: null, photos: [] };
+    const state = {
+      mode: "by_cat", // "by_cat" | "review_new" | "cat_1star"
+      categories: [],
+      selectedCategory: null,
+      photos: [],
+      historyStack: [0],
+      currentAfterId: 0,
+      hasMore: false,
+      nextAfterId: null,
+      modalItem: null,
+    };
+    const mainLayoutEl = document.getElementById("mainLayout");
     const catListEl = document.getElementById("catList");
     const rankGridEl = document.getElementById("rankGrid");
     const selectedTitleEl = document.getElementById("selectedCatTitle");
     const selectedCountEl = document.getElementById("selectedCatCount");
     const statusTextEl = document.getElementById("statusText");
     const downloadZipLink = document.getElementById("downloadZipLink");
+    const modeByCatBtn = document.getElementById("modeByCatBtn");
+    const modeReviewBtn = document.getElementById("modeReviewBtn");
+    const modeCat1Btn = document.getElementById("modeCat1Btn");
+    const uncat1Wrap = document.getElementById("uncat1Wrap");
+    const uncat1Chk = document.getElementById("uncat1Chk");
+    const pagePrevBtn = document.getElementById("pagePrevBtn");
+    const pageNextBtn = document.getElementById("pageNextBtn");
+
+    const catModal = document.getElementById("catModal");
+    const catModalTitle = document.getElementById("catModalTitle");
+    const catModalImg = document.getElementById("catModalImg");
+    const catModalSearch = document.getElementById("catModalSearch");
+    const catModalGrid = document.getElementById("catModalGrid");
+    const catModalCloseBtn = document.getElementById("catModalCloseBtn");
+    const catModalDemote0Btn = document.getElementById("catModalDemote0Btn");
+    const catModalDemoteNegBtn = document.getElementById("catModalDemoteNegBtn");
+    const catModalClearBtn = document.getElementById("catModalClearBtn");
+
+    function setMode(newMode) {
+      state.mode = newMode;
+      modeByCatBtn.classList.toggle("active", newMode === "by_cat");
+      modeReviewBtn.classList.toggle("active", newMode === "review_new");
+      modeCat1Btn.classList.toggle("active", newMode === "cat_1star");
+
+      const isCatMode = newMode === "by_cat";
+      catListEl.style.display = isCatMode ? "flex" : "none";
+      mainLayoutEl.style.gridTemplateColumns = isCatMode ? "300px 1fr" : "1fr";
+      pagePrevBtn.style.display = isCatMode ? "none" : "inline-block";
+      pageNextBtn.style.display = isCatMode ? "none" : "inline-block";
+      uncat1Wrap.style.display = newMode === "cat_1star" ? "inline-flex" : "none";
+      downloadZipLink.style.display = "none";
+
+      if (isCatMode) {
+        loadCategoryCounts();
+      } else {
+        state.historyStack = [0];
+        state.currentAfterId = 0;
+        loadPagedPhotos(0);
+      }
+    }
+
+    async function loadPagedPhotos(afterId) {
+      statusTextEl.textContent = "Loading...";
+      const filter = state.mode === "review_new" ? "zero" : "one_star";
+      const params = new URLSearchParams({
+        filter,
+        limit: "20",
+        after_id: String(afterId),
+      });
+      if (state.mode === "cat_1star" && uncat1Chk.checked) {
+        params.set("uncat", "1");
+      }
+      const res = await fetch("/api/photos?" + params.toString());
+      if (!res.ok) {
+        statusTextEl.textContent = `Error (HTTP ${res.status})`;
+        return;
+      }
+      const data = await res.json();
+      state.photos = data.items || [];
+      state.hasMore = Boolean(data.has_more);
+      state.nextAfterId = data.next_after_id;
+      pagePrevBtn.disabled = state.historyStack.length <= 1;
+      pageNextBtn.disabled = !state.hasMore;
+
+      if (state.mode === "review_new") {
+        selectedTitleEl.textContent = "Review New Photos (Click: 0 → ★1 → ✕-1)";
+      } else {
+        selectedTitleEl.textContent = "Categorize 1★ Photos";
+      }
+      selectedCountEl.textContent = data.total_matching > 0
+        ? `(${data.start_index}–${data.end_index} of ${data.total_matching})`
+        : "(0)";
+      statusTextEl.textContent = "";
+      renderPagedGrid();
+    }
+
+    async function cyclePhotographerStar(item, card, sBadge) {
+      const res = await fetch(`/api/photo/${item.id}/photographer_star`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cycle: true }),
+      });
+      if (!res.ok) return;
+      const out = await res.json();
+      item.starred = out.starred;
+      sBadge.textContent = item.starred < 0 ? `✕ ${item.starred}` : `★ ${item.starred}`;
+      card.classList.toggle("picked", item.starred === 1);
+      card.classList.toggle("rejected", item.starred < 0);
+    }
+
+    function renderModalCategories() {
+      const q = catModalSearch.value.trim().toLowerCase();
+      const active = state.modalItem ? state.modalItem.category : null;
+      catModalGrid.replaceChildren();
+      state.categories.forEach((c) => {
+        if (q && !c.name.toLowerCase().includes(q)) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "cat-pick-btn" + (active === c.name ? " active" : "");
+        b.textContent = c.name;
+        b.addEventListener("click", () => assignModalCategory(c.name));
+        catModalGrid.appendChild(b);
+      });
+    }
+
+    function openCatModal(item) {
+      state.modalItem = item;
+      catModalTitle.textContent = `Categorize: ${item.file_name}`;
+      catModalImg.src = item.thumb_url;
+      catModalSearch.value = "";
+      renderModalCategories();
+      catModal.style.display = "flex";
+      catModalSearch.focus();
+    }
+
+    async function assignModalCategory(catName) {
+      const item = state.modalItem;
+      if (!item) return;
+      const res = await fetch(`/api/photo/${item.id}/category`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: catName }),
+      });
+      if (res.ok) {
+        item.category = catName;
+        catModal.style.display = "none";
+        renderPagedGrid();
+      }
+    }
+
+    async function demoteModalStar(val) {
+      const item = state.modalItem;
+      if (!item) return;
+      const res = await fetch(`/api/photo/${item.id}/photographer_star`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: val }),
+      });
+      if (res.ok) {
+        state.photos = state.photos.filter((p) => p.id !== item.id);
+        catModal.style.display = "none";
+        renderPagedGrid();
+      }
+    }
+
+    function renderPagedGrid() {
+      rankGridEl.replaceChildren();
+      if (!state.photos.length) {
+        const empty = document.createElement("div");
+        empty.style.color = "var(--muted)";
+        empty.style.padding = "24px";
+        empty.textContent = state.mode === "cat_1star" && uncat1Chk.checked
+          ? "That's all! All 1★ photos are already categorized."
+          : "No photos match this view.";
+        rankGridEl.appendChild(empty);
+        return;
+      }
+
+      state.photos.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "rank-card clickable" +
+          (item.starred === 1 ? " picked" : "") +
+          (item.starred < 0 ? " rejected" : "");
+        card.title = item.folder_name ? `${item.folder_name}/${item.file_name}` : item.file_name;
+
+        const wrap = document.createElement("div");
+        wrap.className = "thumb-wrap";
+        const img = document.createElement("img");
+        img.src = item.thumb_url;
+        img.alt = item.file_name;
+
+        const sBadge = document.createElement("div");
+        sBadge.className = "star-badge";
+        sBadge.textContent = item.starred < 0 ? `✕ ${item.starred}` : `★ ${item.starred}`;
+
+        wrap.appendChild(img);
+        wrap.appendChild(sBadge);
+
+        const body = document.createElement("div");
+        body.className = "card-body";
+        const nameEl = document.createElement("div");
+        nameEl.className = "card-name";
+        nameEl.textContent = item.file_name;
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-meta";
+        metaEl.textContent = (item.category ? `[${item.category}] · ` : "") + item.size_human;
+
+        body.appendChild(nameEl);
+        body.appendChild(metaEl);
+        card.appendChild(wrap);
+        card.appendChild(body);
+
+        card.addEventListener("click", () => {
+          if (state.mode === "review_new") {
+            cyclePhotographerStar(item, card, sBadge);
+          } else {
+            openCatModal(item);
+          }
+        });
+        rankGridEl.appendChild(card);
+      });
+    }
+
+    modeByCatBtn.addEventListener("click", () => setMode("by_cat"));
+    modeReviewBtn.addEventListener("click", () => setMode("review_new"));
+    modeCat1Btn.addEventListener("click", () => setMode("cat_1star"));
+    uncat1Chk.addEventListener("change", () => {
+      state.historyStack = [0];
+      state.currentAfterId = 0;
+      loadPagedPhotos(0);
+    });
+    pageNextBtn.addEventListener("click", () => {
+      if (!state.hasMore || !state.nextAfterId) return;
+      state.historyStack.push(state.nextAfterId);
+      state.currentAfterId = state.nextAfterId;
+      loadPagedPhotos(state.nextAfterId);
+    });
+    pagePrevBtn.addEventListener("click", () => {
+      if (state.historyStack.length <= 1) return;
+      state.historyStack.pop();
+      const prevId = state.historyStack[state.historyStack.length - 1];
+      state.currentAfterId = prevId;
+      loadPagedPhotos(prevId);
+    });
+    catModalSearch.addEventListener("input", renderModalCategories);
+    catModalCloseBtn.addEventListener("click", () => { catModal.style.display = "none"; });
+    catModalDemote0Btn.addEventListener("click", () => demoteModalStar(0));
+    catModalDemoteNegBtn.addEventListener("click", () => demoteModalStar(-1));
+    catModalClearBtn.addEventListener("click", () => assignModalCategory(null));
 
     async function loadCategoryCounts() {
       try {
@@ -2820,11 +3223,16 @@ def query_photos(
     base_path: str = "",
     thumb_root: Optional[Path] = None,
     thumb_url_prefix: str = "",
+    uncat_only: bool = False,
+    search_query: str = "",
 ) -> Dict[str, Any]:
     base_clauses = ["is_image = 1", "status = 'done'"]
+    base_params: List[Any] = []
 
     if filter_mode == "zero":
         base_clauses.append("starred = 0")
+    elif filter_mode == "one_star":
+        base_clauses.append("starred = 1")
     elif filter_mode == "starred":
         base_clauses.append("starred >= 1")
     elif filter_mode == "starred_uncat":
@@ -2834,9 +3242,19 @@ def query_photos(
     elif filter_mode == "rejected":
         base_clauses.append("starred < 0")
 
+    if uncat_only:
+        base_clauses.append("(category IS NULL OR category = '')")
+
+    q = (search_query or "").strip()
+    if q:
+        like_pat = f"%{q}%"
+        base_clauses.append("(file_name LIKE ? OR folder_name LIKE ? OR remote_path LIKE ?)")
+        base_params.extend([like_pat, like_pat, like_pat])
+
     base_where = " AND ".join(base_clauses)
     total_matching = conn.execute(
-        f"SELECT COUNT(*) AS c FROM photos WHERE {base_where}"
+        f"SELECT COUNT(*) AS c FROM photos WHERE {base_where}",
+        base_params,
     ).fetchone()["c"]
 
     if index is not None:
@@ -2849,13 +3267,13 @@ def query_photos(
             else:
                 prev_row = conn.execute(
                     f"SELECT id FROM photos WHERE {base_where} ORDER BY id ASC LIMIT 1 OFFSET ?",
-                    (target_idx - 2,),
+                    (*base_params, target_idx - 2),
                 ).fetchone()
                 after_id = prev_row["id"] if prev_row else 0
 
     offset_before = conn.execute(
         f"SELECT COUNT(*) AS c FROM photos WHERE {base_where} AND id <= ?",
-        (after_id,),
+        (*base_params, after_id),
     ).fetchone()["c"]
 
     rows = conn.execute(
@@ -2866,7 +3284,7 @@ def query_photos(
         ORDER BY id ASC
         LIMIT ?
         """,
-        (after_id, limit + 1),
+        (*base_params, after_id, limit + 1),
     ).fetchall()
 
     has_more = len(rows) > limit
@@ -2914,6 +3332,8 @@ def read_cookie_state(raw_cookie: str, cookie_name: str = COOKIE_NAME, default_f
         if isinstance(obj, dict):
             return {
                 "filter": str(obj.get("filter", default_filter)),
+                "uncat_only": bool(obj.get("uncat_only", False)),
+                "search": str(obj.get("search", "")),
                 "page_size": max(1, min(100, int(obj.get("page_size", DEFAULT_PAGE_SIZE)))),
                 "after_id": max(0, int(obj.get("after_id", 0))),
                 "history_stack": [max(0, int(x)) for x in obj.get("history_stack", [0])][-50:] or [0],
@@ -3109,6 +3529,8 @@ def dispatch_request(
         if path == "/api/photos":
             qs = urllib.parse.parse_qs(query)
             filter_mode = qs.get("filter", ["zero"])[0]
+            uncat_only = qs.get("uncat", ["0"])[0] == "1"
+            search_query = qs.get("q", [""])[0]
             try:
                 after_id = max(0, int(qs.get("after_id", ["0"])[0]))
                 limit = min(100, max(1, int(qs.get("limit", [str(DEFAULT_PAGE_SIZE)])[0])))
@@ -3128,6 +3550,8 @@ def dispatch_request(
                     base_path=base_path,
                     thumb_root=thumb_root,
                     thumb_url_prefix=thumb_url_prefix,
+                    uncat_only=uncat_only,
+                    search_query=search_query,
                 )
             finally:
                 conn.close()
@@ -3259,6 +3683,53 @@ def dispatch_request(
 
     if method == "POST":
         parts = [p for p in path.split("/") if p]
+
+        if parts == ["api", "promote_1_to_2"]:
+            conn = open_db(db_path)
+            try:
+                cur = conn.execute(
+                    """
+                    UPDATE photos
+                    SET starred = 2
+                    WHERE is_image = 1 AND status = 'done' AND starred = 1
+                    """
+                )
+                updated = cur.rowcount
+                conn.commit()
+                stats = query_stats(conn)
+            finally:
+                conn.close()
+            return json_response(HTTPStatus.OK, {"updated": updated, "stats": stats})
+
+        if len(parts) == 4 and parts[0] == "api" and parts[1] == "photo" and parts[3] == "photographer_star" and parts[2].isdigit():
+            photo_id = int(parts[2])
+            try:
+                payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+            except Exception:
+                return json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+
+            conn = open_db(db_path)
+            try:
+                row = conn.execute("SELECT starred FROM photos WHERE id = ?", (photo_id,)).fetchone()
+                if not row:
+                    return json_response(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                cur_star = row["starred"] or 0
+                if cur_star >= 2:
+                    return json_response(HTTPStatus.FORBIDDEN, {"error": "Editor-approved (2+ stars) photos cannot be changed here"})
+
+                if payload.get("cycle"):
+                    new_star = 1 if cur_star == 0 else (-1 if cur_star == 1 else 0)
+                else:
+                    val = int(payload.get("value", 0))
+                    if val not in (-1, 0, 1):
+                        return json_response(HTTPStatus.BAD_REQUEST, {"error": "Photographer star must be -1, 0, or 1"})
+                    new_star = val
+
+                conn.execute("UPDATE photos SET starred = ? WHERE id = ?", (new_star, photo_id))
+                conn.commit()
+            finally:
+                conn.close()
+            return json_response(HTTPStatus.OK, {"id": photo_id, "starred": new_star})
 
         if parts == ["api", "mark_all_reviewed"]:
             conn = open_db(db_path)

@@ -361,10 +361,12 @@ def main(argv=None) -> int:
         return 1
 
     args = parse_args(argv)
-    db_path = Path(args.db).resolve()
+    db_str = args.db if args.db != DEFAULT_DB_PATH else (os.environ.get("PHOTO_DB_PATH") or args.db)
+    db_path = Path(db_str).resolve()
     if not db_path.is_file():
         print(f"Database not found: {db_path}", file=sys.stderr)
         return 1
+    print(f"[DB] Using database: {db_path}")
 
     originals_root = Path(args.output_dir).resolve() if args.output_dir else (db_path.parent / "originals").resolve()
     username = args.username or input(f"SFTP Username for {args.host}: ").strip()
