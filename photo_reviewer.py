@@ -45,7 +45,7 @@ DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20
 COOKIE_NAME = "pr_state"
 CAT_COOKIE_NAME = "pr_cat_state"
-GUI_VERSION = "v1.18"
+GUI_VERSION = "v1.19"
 
 DEFAULT_CATEGORIES = [
     "Automotive",
@@ -1595,25 +1595,6 @@ CATEGORIZE_PAGE = """<!DOCTYPE html>
     filterSelect.addEventListener("change", () => {
       state.filter = filterSelect.value;
       restart();
-    });
-
-    uncatOnlyChk.addEventListener("change", () => {
-      state.uncatOnly = uncatOnlyChk.checked;
-      restart();
-    });
-
-    searchForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      state.search = searchInput.value.trim();
-      restart();
-    });
-
-    searchClearBtn.addEventListener("click", () => {
-      searchInput.value = "";
-      if (state.search !== "") {
-        state.search = "";
-        restart();
-      }
     });
 
     async function init() {
