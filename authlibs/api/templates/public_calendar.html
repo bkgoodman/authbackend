@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MakeIt Labs — Upcoming Events Calendar</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --surface-alt: #f1f5f9;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --text-muted: #64748b;
+    --today-accent: #dc2626;
+    --today-bg: #fef2f2;
+
+    --cat-open-house-bg: #fef3c7;
+    --cat-open-house-border: #d97706;
+    --cat-open-house-text: #92400e;
+
+    --cat-class-bg: #eff6ff;
+    --cat-class-border: #2563eb;
+    --cat-class-text: #1e40af;
+
+    --cat-community-bg: #ecfdf5;
+    --cat-community-border: #059669;
+    --cat-community-text: #065f46;
+
+    --cat-other-bg: #f1f5f9;
+    --cat-other-border: #64748b;
+    --cat-other-text: #334155;
+
+    --sold-out-bg: #f1f5f9;
+    --sold-out-border: #94a3b8;
+    --sold-out-text: #64748b;
+
+    --radius: 10px;
+    --shadow-modal: 0 20px 45px rgba(15, 23, 42, 0.22);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .cal-shell {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 12px 10px 20px;
+  }
+
+  .cal-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .cal-title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .cal-range {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+
+  .cal-subtitle {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+
+  .cal-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .cal-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .legend-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .legend-dot.open_house { background: var(--cat-open-house-border); }
+  .legend-dot.class { background: var(--cat-class-border); }
+  .legend-dot.community { background: var(--cat-community-border); }
+  .legend-dot.other { background: var(--cat-other-border); }
+
+  .view-toggle {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+
+  .view-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    padding: 6px 12px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .view-btn.active {
+    background: var(--text);
+    color: #ffffff;
+  }
+
+  /* Desktop 5-week Grid */
+  .cal-grid-wrap {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--border);
+  }
+
+  .cal-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cal-weekday {
+    padding: 9px 8px;
+    text-align: center;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+  }
+
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--border);
+  }
+
+  .cal-day {
+    min-height: 122px;
+    background: var(--bg);
+    padding: 6px 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .cal-day.alt-month {
+    background: #fafbfc;
+  }
+
+  .cal-day.is-past {
+    background: #f8fafc;
+  }
+
+  .cal-day.is-past .cal-day-num {
+    color: #94a3b8;
+  }
+
+  .cal-day.is-past .event-pill {
+    opacity: 0.65;
+  }
+
+  .cal-day.is-today {
+    background: var(--today-bg);
+  }
+
+  .cal-day-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 2px;
+  }
+
+  .cal-day-num {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .cal-day.is-today .cal-day-num {
+    background: var(--today-accent);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-weight: 700;
+  }
+
+  .cal-events {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .event-pill {
+    appearance: none;
+    border: 0;
+    border-left: 3px solid var(--cat-other-border);
+    background: var(--cat-other-bg);
+    color: var(--cat-other-text);
+    border-radius: 5px;
+    padding: 4px 6px;
+    text-align: left;
+    font-family: inherit;
+    font-size: 0.76rem;
+    line-height: 1.25;
+    cursor: pointer;
+    width: 100%;
+    transition: transform 0.1s ease, filter 0.12s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .event-pill:hover,
+  .event-pill:focus-visible {
+    filter: brightness(0.95);
+    outline: 2px solid rgba(37, 99, 235, 0.35);
+    outline-offset: 1px;
+  }
+
+  .event-pill.cat-open_house {
+    background: var(--cat-open-house-bg);
+    border-left-color: var(--cat-open-house-border);
+    color: var(--cat-open-house-text);
+  }
+
+  .event-pill.cat-class {
+    background: var(--cat-class-bg);
+    border-left-color: var(--cat-class-border);
+    color: var(--cat-class-text);
+  }
+
+  .event-pill.cat-community {
+    background: var(--cat-community-bg);
+    border-left-color: var(--cat-community-border);
+    color: var(--cat-community-text);
+  }
+
+  .event-pill.is-sold-out {
+    background: var(--sold-out-bg);
+    border-left-color: var(--sold-out-border);
+    color: var(--sold-out-text);
+  }
+
+  .event-pill-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 0.69rem;
+    font-weight: 700;
+    opacity: 0.9;
+  }
+
+  .event-pill-title {
+    font-weight: 600;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+
+  .sold-out-tag {
+    font-size: 0.62rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    background: #e2e8f0;
+    color: #475569;
+    padding: 1px 4px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .expand-day-btn {
+    margin-top: 2px;
+    border: 1px dashed var(--border-strong);
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 5px;
+    padding: 3px 6px;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: center;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .expand-day-btn:hover {
+    background: var(--surface-alt);
+    color: var(--text);
+  }
+
+  /* List / Agenda View */
+  .cal-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .list-day-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .list-day-card.is-today {
+    border-color: var(--today-accent);
+  }
+
+  .list-day-head {
+    padding: 8px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.85rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .list-day-card.is-today .list-day-head {
+    background: var(--today-bg);
+    color: var(--today-accent);
+  }
+
+  .list-day-events {
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .list-event-row {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--cat-other-border);
+    border-radius: 7px;
+    background: var(--bg);
+    padding: 9px 12px;
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition: background 0.12s ease;
+  }
+
+  .list-event-row:hover {
+    background: var(--surface);
+  }
+
+  .list-event-row.cat-open_house { border-left-color: var(--cat-open-house-border); }
+  .list-event-row.cat-class { border-left-color: var(--cat-class-border); }
+  .list-event-row.cat-community { border-left-color: var(--cat-community-border); }
+  .list-event-row.is-sold-out { border-left-color: var(--sold-out-border); opacity: 0.8; }
+
+  .list-event-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .list-event-title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .list-event-meta {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+  }
+
+  .empty-state {
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    padding: 36px 20px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.95rem;
+  }
+
+  /* Modal Popup */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+
+  .modal-backdrop.open {
+    display: flex;
+  }
+
+  .modal-card {
+    background: #ffffff;
+    border-radius: 14px;
+    box-shadow: var(--shadow-modal);
+    width: 100%;
+    max-width: 460px;
+    padding: 20px 22px 22px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .modal-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface-alt);
+    color: var(--text-muted);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .modal-close:hover {
+    background: var(--border);
+    color: var(--text);
+  }
+
+  .modal-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-right: 32px;
+  }
+
+  .badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 3px 8px;
+    border-radius: 999px;
+  }
+
+  .badge.cat-open_house { background: var(--cat-open-house-bg); color: var(--cat-open-house-text); }
+  .badge.cat-class { background: var(--cat-class-bg); color: var(--cat-class-text); }
+  .badge.cat-community { background: var(--cat-community-bg); color: var(--cat-community-text); }
+  .badge.cat-other { background: var(--cat-other-bg); color: var(--cat-other-text); }
+  .badge.sold-out { background: #fee2e2; color: #991b1b; }
+
+  .modal-title {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--text);
+  }
+
+  .modal-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.88rem;
+    color: var(--text-muted);
+  }
+
+  .modal-desc {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: #334155;
+    white-space: pre-line;
+  }
+
+  .modal-footer {
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .cta-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: #2563eb;
+    color: #ffffff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.88rem;
+    padding: 9px 16px;
+    border-radius: 8px;
+    transition: background 0.15s ease;
+  }
+
+  .cta-link:hover {
+    background: #1d4ed8;
+  }
+
+  .cta-link.sold-out-link {
+    background: #64748b;
+  }
+
+  .cta-link.sold-out-link:hover {
+    background: #475569;
+  }
+
+  .modal-note {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 720px) {
+    .cal-range {
+      font-size: 1.15rem;
+    }
+    .cal-day {
+      min-height: 92px;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="cal-shell" id="cal-shell">
+    <div class="cal-header">
+      <div class="cal-title-group">
+        <h1 class="cal-range" id="cal-range">Upcoming Events</h1>
+        <p class="cal-subtitle">Click any event for details &amp; registration</p>
+      </div>
+      <div class="cal-controls">
+        <div class="cal-legend" aria-label="Event categories">
+          <span class="legend-item"><span class="legend-dot open_house"></span>Open House</span>
+          <span class="legend-item"><span class="legend-dot class"></span>Class</span>
+          <span class="legend-item"><span class="legend-dot community"></span>Community</span>
+          <span class="legend-item"><span class="legend-dot other"></span>Event</span>
+        </div>
+        <div class="view-toggle" role="group" aria-label="Calendar view">
+          <button type="button" class="view-btn" id="btn-grid">Grid</button>
+          <button type="button" class="view-btn" id="btn-list">List</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="cal-mount"></div>
+  </div>
+
+  <div class="modal-backdrop" id="event-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <button type="button" class="modal-close" id="modal-close" aria-label="Close">&times;</button>
+      <div class="modal-badges" id="modal-badges"></div>
+      <h2 class="modal-title" id="modal-title"></h2>
+      <div class="modal-meta" id="modal-meta"></div>
+      <p class="modal-desc" id="modal-desc"></p>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <script id="calendar-data" type="application/json">{{ payload_json | safe }}</script>
+  <script>
+    (function () {
+      var MAX_VISIBLE_PER_DAY = 4;
+      var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      var MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var CATEGORY_LABELS = {
+        open_house: "Open House",
+        class: "Class",
+        community: "Community",
+        other: "Event"
+      };
+
+      var dataEl = document.getElementById("calendar-data");
+      var payload = { week_start: "", week_end: "", events: [] };
+      try {
+        payload = JSON.parse(dataEl.textContent || "{}");
+      } catch (e) {
+        payload = { week_start: "", week_end: "", events: [] };
+      }
+
+      var events = Array.isArray(payload.events) ? payload.events : [];
+      var expandedDays = Object.create(null);
+      var currentView = window.innerWidth < 720 ? "list" : "grid";
+
+      function parseIsoDate(iso) {
+        if (!iso || typeof iso !== "string") return null;
+        var parts = iso.split("-");
+        if (parts.length !== 3) return null;
+        var y = parseInt(parts[0], 10);
+        var m = parseInt(parts[1], 10) - 1;
+        var d = parseInt(parts[2], 10);
+        return new Date(y, m, d);
+      }
+
+      function toIsoDate(dateObj) {
+        var y = dateObj.getFullYear();
+        var m = String(dateObj.getMonth() + 1).padStart(2, "0");
+        var d = String(dateObj.getDate()).padStart(2, "0");
+        return y + "-" + m + "-" + d;
+      }
+
+      function formatLongDate(iso) {
+        var dt = parseIsoDate(iso);
+        if (!dt) return iso || "";
+        return WEEKDAYS[dt.getDay()] + ", " + MONTHS_SHORT[dt.getMonth()] + " " + dt.getDate() + ", " + dt.getFullYear();
+      }
+
+      function isSafeHttpUrl(url) {
+        return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+      }
+
+      function getTodayIso() {
+        var now = new Date();
+        return toIsoDate(now);
+      }
+
+      // Compute 35 days from week_start (or current week Sunday fallback)
+      var startDate = parseIsoDate(payload.week_start);
+      if (!startDate) {
+        var now = new Date();
+        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+      }
+      var endDate = parseIsoDate(payload.week_end);
+      if (!endDate) {
+        endDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + 34);
+      }
+
+      var rangeEl = document.getElementById("cal-range");
+      if (startDate.getFullYear() === endDate.getFullYear()) {
+        rangeEl.textContent =
+          MONTHS_SHORT[startDate.getMonth()] + " " + startDate.getDate() + " – " +
+          MONTHS_SHORT[endDate.getMonth()] + " " + endDate.getDate() + ", " + endDate.getFullYear();
+      } else {
+        rangeEl.textContent =
+          MONTHS_SHORT[startDate.getMonth()] + " " + startDate.getDate() + ", " + startDate.getFullYear() + " – " +
+          MONTHS_SHORT[endDate.getMonth()] + " " + endDate.getDate() + ", " + endDate.getFullYear();
+      }
+
+      // Group events by YYYY-MM-DD
+      var eventsByDay = Object.create(null);
+      events.forEach(function (ev) {
+        if (!ev || !ev.date) return;
+        if (!eventsByDay[ev.date]) eventsByDay[ev.date] = [];
+        eventsByDay[ev.date].push(ev);
+      });
+
+      var days = [];
+      var cursor = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+      while (cursor <= endDate && days.length < 42) {
+        days.push(new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate()));
+        cursor.setDate(cursor.getDate() + 1);
+      }
+
+      var todayIso = getTodayIso();
+      var mount = document.getElementById("cal-mount");
+      var btnGrid = document.getElementById("btn-grid");
+      var btnList = document.getElementById("btn-list");
+
+      function notifyParentHeight() {
+        if (window.parent && window.parent !== window) {
+          var height = document.documentElement.scrollHeight;
+          window.parent.postMessage({ type: "makeit-calendar-resize", height: height }, "*");
+        }
+      }
+
+      // Modal logic
+      var modal = document.getElementById("event-modal");
+      var modalClose = document.getElementById("modal-close");
+      var modalBadges = document.getElementById("modal-badges");
+      var modalTitle = document.getElementById("modal-title");
+      var modalMeta = document.getElementById("modal-meta");
+      var modalDesc = document.getElementById("modal-desc");
+      var modalFooter = document.getElementById("modal-footer");
+
+      function openModal(ev) {
+        modalBadges.replaceChildren();
+        var cat = CATEGORY_LABELS[ev.category] ? ev.category : "other";
+        var catBadge = document.createElement("span");
+        catBadge.className = "badge cat-" + cat;
+        catBadge.textContent = CATEGORY_LABELS[cat];
+        modalBadges.appendChild(catBadge);
+
+        if (ev.sold_out) {
+          var soBadge = document.createElement("span");
+          soBadge.className = "badge sold-out";
+          soBadge.textContent = "Sold Out";
+          modalBadges.appendChild(soBadge);
+        }
+
+        modalTitle.textContent = ev.title || "Event";
+
+        modalMeta.replaceChildren();
+        var dateRow = document.createElement("div");
+        dateRow.textContent = formatLongDate(ev.date) + (ev.time_label ? " · " + ev.time_label : "");
+        modalMeta.appendChild(dateRow);
+
+        if (ev.location) {
+          var locRow = document.createElement("div");
+          locRow.textContent = "Location: " + ev.location;
+          modalMeta.appendChild(locRow);
+        }
+
+        if (ev.description) {
+          modalDesc.textContent = ev.description;
+          modalDesc.classList.remove("hidden");
+        } else {
+          modalDesc.textContent = "";
+          modalDesc.classList.add("hidden");
+        }
+
+        modalFooter.replaceChildren();
+        if (isSafeHttpUrl(ev.url)) {
+          var link = document.createElement("a");
+          link.className = "cta-link" + (ev.sold_out ? " sold-out-link" : "");
+          link.setAttribute("href", ev.url.trim());
+          link.setAttribute("target", "_blank");
+          link.setAttribute("rel", "noopener noreferrer");
+          link.textContent = ev.sold_out ? "Sold Out — View on Eventbrite ↗" : "Register on Eventbrite ↗";
+          modalFooter.appendChild(link);
+        } else {
+          var note = document.createElement("span");
+          note.className = "modal-note";
+          note.textContent = "MakeIt Labs Public Calendar Event (no separate Eventbrite registration)";
+          modalFooter.appendChild(note);
+        }
+
+        modal.classList.add("open");
+        modalClose.focus();
+      }
+
+      function closeModal() {
+        modal.classList.remove("open");
+      }
+
+      modalClose.addEventListener("click", closeModal);
+      modal.addEventListener("click", function (e) {
+        if (e.target === modal) closeModal();
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && modal.classList.contains("open")) closeModal();
+      });
+
+      function buildEventPill(ev) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        var cat = CATEGORY_LABELS[ev.category] ? ev.category : "other";
+        btn.className = "event-pill cat-" + cat + (ev.sold_out ? " is-sold-out" : "");
+
+        var top = document.createElement("div");
+        top.className = "event-pill-top";
+
+        var timeSpan = document.createElement("span");
+        timeSpan.textContent = ev.time_label || "";
+        top.appendChild(timeSpan);
+
+        if (ev.sold_out) {
+          var tag = document.createElement("span");
+          tag.className = "sold-out-tag";
+          tag.textContent = "Sold Out";
+          top.appendChild(tag);
+        }
+
+        var titleSpan = document.createElement("div");
+        titleSpan.className = "event-pill-title";
+        titleSpan.textContent = ev.title || "";
+
+        btn.appendChild(top);
+        btn.appendChild(titleSpan);
+        btn.addEventListener("click", function () {
+          openModal(ev);
+        });
+        return btn;
+      }
+
+      function renderGrid() {
+        var wrap = document.createElement("div");
+        wrap.className = "cal-grid-wrap";
+
+        var wkHead = document.createElement("div");
+        wkHead.className = "cal-weekdays";
+        WEEKDAYS.forEach(function (name) {
+          var cell = document.createElement("div");
+          cell.className = "cal-weekday";
+          cell.textContent = name;
+          wkHead.appendChild(cell);
+        });
+        wrap.appendChild(wkHead);
+
+        var grid = document.createElement("div");
+        grid.className = "cal-grid";
+
+        var firstMonth = days.length ? days[0].getMonth() : 0;
+
+        days.forEach(function (dayDate, idx) {
+          var iso = toIsoDate(dayDate);
+          var dayEvents = eventsByDay[iso] || [];
+          var isAltMonth = dayDate.getMonth() !== firstMonth;
+
+          var cell = document.createElement("div");
+          cell.className = "cal-day";
+          if (isAltMonth) cell.classList.add("alt-month");
+          if (iso === todayIso) cell.classList.add("is-today");
+          else if (iso < todayIso) cell.classList.add("is-past");
+
+          var head = document.createElement("div");
+          head.className = "cal-day-header";
+
+          var num = document.createElement("span");
+          num.className = "cal-day-num";
+          if (idx === 0 || dayDate.getDate() === 1) {
+            num.textContent = MONTHS_SHORT[dayDate.getMonth()] + " " + dayDate.getDate();
+          } else {
+            num.textContent = String(dayDate.getDate());
+          }
+          head.appendChild(num);
+          cell.appendChild(head);
+
+          var listEl = document.createElement("div");
+          listEl.className = "cal-events";
+
+          var isExpanded = !!expandedDays[iso];
+          var visibleCount = isExpanded ? dayEvents.length : Math.min(dayEvents.length, MAX_VISIBLE_PER_DAY);
+
+          for (var i = 0; i < visibleCount; i++) {
+            listEl.appendChild(buildEventPill(dayEvents[i]));
+          }
+          cell.appendChild(listEl);
+
+          if (dayEvents.length > MAX_VISIBLE_PER_DAY) {
+            var expandBtn = document.createElement("button");
+            expandBtn.type = "button";
+            expandBtn.className = "expand-day-btn";
+            expandBtn.textContent = isExpanded
+              ? "Show less"
+              : "+" + (dayEvents.length - MAX_VISIBLE_PER_DAY) + " more";
+            expandBtn.addEventListener("click", function () {
+              expandedDays[iso] = !expandedDays[iso];
+              render();
+            });
+            cell.appendChild(expandBtn);
+          }
+
+          grid.appendChild(cell);
+        });
+
+        wrap.appendChild(grid);
+        mount.replaceChildren(wrap);
+      }
+
+      function renderList() {
+        var listWrap = document.createElement("div");
+        listWrap.className = "cal-list";
+
+        var renderedDays = 0;
+        days.forEach(function (dayDate) {
+          var iso = toIsoDate(dayDate);
+          var dayEvents = eventsByDay[iso] || [];
+          if (!dayEvents.length) return;
+          renderedDays += 1;
+
+          var card = document.createElement("div");
+          card.className = "list-day-card";
+          if (iso === todayIso) card.classList.add("is-today");
+
+          var head = document.createElement("div");
+          head.className = "list-day-head";
+          var headLeft = document.createElement("span");
+          headLeft.textContent = formatLongDate(iso) + (iso === todayIso ? " (Today)" : "");
+          head.appendChild(headLeft);
+          card.appendChild(head);
+
+          var body = document.createElement("div");
+          body.className = "list-day-events";
+
+          dayEvents.forEach(function (ev) {
+            var row = document.createElement("button");
+            row.type = "button";
+            var cat = CATEGORY_LABELS[ev.category] ? ev.category : "other";
+            row.className = "list-event-row cat-" + cat + (ev.sold_out ? " is-sold-out" : "");
+
+            var main = document.createElement("div");
+            main.className = "list-event-main";
+
+            var title = document.createElement("div");
+            title.className = "list-event-title";
+            title.textContent = ev.title || "";
+            main.appendChild(title);
+
+            var metaParts = [];
+            if (ev.time_label) metaParts.push(ev.time_label);
+            if (ev.location) metaParts.push(ev.location);
+            var meta = document.createElement("div");
+            meta.className = "list-event-meta";
+            meta.textContent = metaParts.join(" · ");
+            main.appendChild(meta);
+
+            row.appendChild(main);
+
+            if (ev.sold_out) {
+              var so = document.createElement("span");
+              so.className = "sold-out-tag";
+              so.textContent = "Sold Out";
+              row.appendChild(so);
+            }
+
+            row.addEventListener("click", function () {
+              openModal(ev);
+            });
+            body.appendChild(row);
+          });
+
+          card.appendChild(body);
+          listWrap.appendChild(card);
+        });
+
+        if (!renderedDays) {
+          var empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = "No upcoming public events scheduled for this period yet.";
+          mount.replaceChildren(empty);
+        } else {
+          mount.replaceChildren(listWrap);
+        }
+      }
+
+      function render() {
+        btnGrid.classList.toggle("active", currentView === "grid");
+        btnList.classList.toggle("active", currentView === "list");
+        if (currentView === "grid") {
+          renderGrid();
+        } else {
+          renderList();
+        }
+        notifyParentHeight();
+      }
+
+      btnGrid.addEventListener("click", function () {
+        currentView = "grid";
+        render();
+      });
+
+      btnList.addEventListener("click", function () {
+        currentView = "list";
+        render();
+      });
+
+      render();
+
+      if (typeof ResizeObserver !== "undefined") {
+        var ro = new ResizeObserver(function () {
+          notifyParentHeight();
+        });
+        ro.observe(document.getElementById("cal-shell"));
+      }
+      window.addEventListener("load", notifyParentHeight);
+    })();
+  </script>
+</body>
+</html>
