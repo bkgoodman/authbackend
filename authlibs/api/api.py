@@ -12,6 +12,7 @@ from authlibs.members.notices import send_all_notices
 
 from authlibs.autoplot.autoplot import autoplot_api
 from authlibs.signboard.banner import refresh_banner_events, read_banner_cache
+from authlibs.signboard.public_calendar import refresh_public_calendar, read_public_calendar_cache
 from . import slackapi
 import stripe
 import base64
@@ -982,6 +983,11 @@ def api_cron_nightly():
     logger.info("Nightly banner events cache refreshed (%d events)", len(events))
   except Exception as exc:
     logger.error("Error in nightly banner events refresh: %s", exc)
+  try:
+    cal_payload, _ = refresh_public_calendar()
+    logger.info("Nightly public calendar cache refreshed (%d events)", len(cal_payload.get('events', [])))
+  except Exception as exc:
+    logger.error("Error in nightly public calendar refresh: %s", exc)
   authutil.kick_backend()
   logger.info("Nightly CRON finished")
   return (json_dump({'status':'ok'}), 200, {'Content-type': 'text/plain'})
@@ -1006,6 +1012,33 @@ def api_cron_banner_events():
     logger.error("Banner events refresh failed: %s", exc)
     return (
       json_dump({'status': 'error', 'reason': 'Banner events refresh failed'}),
+      500,
+      {'Content-type': 'application/json'}
+    )
+
+@blueprint.route('/cron/public_calendar', methods=['GET', 'POST'])
+@api_only
+def api_cron_public_calendar():
+  logger.info("Public calendar refresh started")
+  try:
+    payload, _ = refresh_public_calendar()
+    count = len(payload.get('events', []))
+    logger.info("Public calendar refresh finished (%d events)", count)
+    return (
+      json_dump({
+        'status': 'ok',
+        'count': count,
+        'week_start': payload.get('week_start'),
+        'week_end': payload.get('week_end'),
+        'updated_at': payload.get('updated_at'),
+      }),
+      200,
+      {'Content-type': 'application/json'}
+    )
+  except Exception as exc:
+    logger.error("Public calendar refresh failed: %s", exc)
+    return (
+      json_dump({'status': 'error', 'reason': 'Public calendar refresh failed'}),
       500,
       {'Content-type': 'application/json'}
     )
@@ -1676,4 +1709,36 @@ def get_banner_events():
     headers['Content-Type'] = 'application/json'
     headers['Cache-Control'] = 'public, max-age=300'
     return json.dumps(events), 200, headers
+
+@blueprint.route('/v1/public_calendar', methods=['GET', 'OPTIONS'])
+def get_public_calendar():
+    cors_headers = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+    }
+    if request.method == 'OPTIONS':
+        return "", 200, cors_headers
+
+    payload = read_public_calendar_cache()
+    headers = dict(cors_headers)
+    headers['Content-Type'] = 'application/json'
+    headers['Cache-Control'] = 'public, max-age=300'
+    return json.dumps(payload), 200, headers
+
+@blueprint.route('/v1/public_calendar/embed', methods=['GET'])
+def get_public_calendar_embed():
+    payload = read_public_calendar_cache()
+    # Escape </ to prevent premature </script> termination inside JSON script tag
+    safe_json = json.dumps(payload).replace("</", "<\\/")
+    html = render_template('public_calendar.html', payload_json=safe_json)
+    return (
+        html,
+        200,
+        {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            'Content-Security-Policy': "frame-ancestors https://www.makeitlabs.com https://makeitlabs.com https://*.squarespace.com 'self';",
+        },
+    )
 
