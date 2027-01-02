@@ -39,7 +39,7 @@ except ImportError:
     ImageOps = None
 
 
-DEFAULT_DB_PATH = "./makerspace_photos/photos.db"
+DEFAULT_DB_PATH = "/var/www/makerspace_photos/photos.db"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8686
 DEFAULT_PAGE_SIZE = 20

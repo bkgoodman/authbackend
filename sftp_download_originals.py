@@ -41,7 +41,7 @@ except ImportError:
 DEFAULT_HOST = "makerspace"
 DEFAULT_PORT = 22
 DEFAULT_REMOTE_DIR = "/MakerSpace/Member Folders/Chris Boncoddo1/Photos"
-DEFAULT_DB_PATH = "./makerspace_photos/photos.db"
+DEFAULT_DB_PATH = "/var/www/makerspace_photos/photos.db"
 DEFAULT_PROGRESS_SEC = 5.0
 DEFAULT_MAX_SIZE = 1920
 DEFAULT_QUALITY = 88

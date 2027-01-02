@@ -40,7 +40,7 @@ except ImportError:
 DEFAULT_HOST = "makerspace"
 DEFAULT_PORT = 22
 DEFAULT_REMOTE_DIR = "/MakerSpace/Member Folders/Chris Boncoddo1/Photos"
-DEFAULT_OUTPUT_DIR = "./makerspace_photos"
+DEFAULT_OUTPUT_DIR = "/var/www/makerspace_photos"
 DEFAULT_THUMB_SIZE = 400
 DEFAULT_PROGRESS_INTERVAL_SEC = 5.0
 DEFAULT_PROGRESS_INTERVAL_FILES = 25
