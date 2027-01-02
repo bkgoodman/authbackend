@@ -451,6 +451,11 @@
     display: flex;
   }
 
+  .modal-backdrop.is-framed {
+    align-items: flex-start;
+    padding: 0 16px;
+  }
+
   .modal-card {
     background: #ffffff;
     border-radius: 14px;
@@ -732,6 +737,7 @@
 
       // Modal logic
       var modal = document.getElementById("event-modal");
+      var modalCard = modal.querySelector(".modal-card");
       var modalClose = document.getElementById("modal-close");
       var modalBadges = document.getElementById("modal-badges");
       var modalTitle = document.getElementById("modal-title");
@@ -739,7 +745,7 @@
       var modalDesc = document.getElementById("modal-desc");
       var modalFooter = document.getElementById("modal-footer");
 
-      function openModal(ev) {
+      function openModal(ev, triggerEl) {
         modalBadges.replaceChildren();
         var cat = CATEGORY_LABELS[ev.category] ? ev.category : "other";
         var catBadge = document.createElement("span");
@@ -791,8 +797,25 @@
           modalFooter.appendChild(note);
         }
 
+        var isFramed = window.parent && window.parent !== window;
+        modal.classList.toggle("is-framed", !!isFramed);
+        modalCard.style.marginTop = "";
         modal.classList.add("open");
-        modalClose.focus();
+
+        if (isFramed && triggerEl && typeof triggerEl.getBoundingClientRect === "function") {
+          var rect = triggerEl.getBoundingClientRect();
+          var clickCenterY = rect.top + (rect.height / 2);
+          var cardHeight = modalCard.offsetHeight || 260;
+          var maxTop = Math.max(16, window.innerHeight - cardHeight - 16);
+          var targetTop = Math.max(16, Math.min(Math.round(clickCenterY - (cardHeight / 2)), maxTop));
+          modalCard.style.marginTop = targetTop + "px";
+        }
+
+        try {
+          modalClose.focus({ preventScroll: true });
+        } catch (e) {
+          modalClose.focus();
+        }
       }
 
       function closeModal() {
@@ -834,7 +857,7 @@
         btn.appendChild(top);
         btn.appendChild(titleSpan);
         btn.addEventListener("click", function () {
-          openModal(ev);
+          openModal(ev, btn);
         });
         return btn;
       }
@@ -971,7 +994,7 @@
             }
 
             row.addEventListener("click", function () {
-              openModal(ev);
+              openModal(ev, row);
             });
             body.appendChild(row);
           });
